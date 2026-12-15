@@ -122,12 +122,17 @@ fun PhotoTimeline(
                     textAlign = TextAlign.Center
                 )
             } else {
-                TimelineContent(
-                    layout = current.layout,
-                    viewModel = viewModel,
-                    requestInitialFocus = requestInitialFocus,
-                    header = header
-                )
+                // Keyed by loadId so resuming straight into a newly loaded timeline (e.g. after a
+                // background reload) resets scroll state and restarts month loading instead of
+                // keeping unloaded placeholder squares.
+                key(current.loadId) {
+                    TimelineContent(
+                        layout = current.layout,
+                        viewModel = viewModel,
+                        requestInitialFocus = requestInitialFocus,
+                        header = header
+                    )
+                }
             }
         }
     }

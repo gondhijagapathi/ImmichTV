@@ -170,4 +170,31 @@ class TimelineViewModelTest {
         assertNotNull(viewModel.awaitLayout { it.months[0].assets != null }.months[0].assets)
         viewModel.monthError.await { it == null }
     }
+
+    @Test
+    fun `loadId increments on full reload so resumed grids re-request unloaded months`() = runBlocking {
+        val viewModel = viewModel { request ->
+            when (request.url.encodedPath) {
+                "/api/timeline/buckets" -> respondJson("""[{"timeBucket": "2024-05-01", "count": 1}]""")
+                "/api/timeline/bucket" -> respondJson(
+                    """{"id": ["a1"], "isImage": [true], "isFavorite": [false], "fileCreatedAt": ["2024-05-01T00:00:00Z"]}"""
+                )
+                else -> error("Unexpected ${request.url}")
+            }
+        }
+
+        val initial = viewModel.state.await { it is TimelineUiState.Ready } as TimelineUiState.Ready
+        viewModel.loadMonths(0..0)
+        val populated = viewModel.state.await {
+            it is TimelineUiState.Ready && it.layout.months[0].assets != null
+        } as TimelineUiState.Ready
+        assertEquals(initial.loadId, populated.loadId)
+
+        viewModel.retry()
+        val reloaded = viewModel.state.await {
+            it is TimelineUiState.Ready && it.loadId != initial.loadId
+        } as TimelineUiState.Ready
+        assertEquals(initial.loadId + 1, reloaded.loadId)
+        assertNull(reloaded.layout.months[0].assets)
+    }
 }
