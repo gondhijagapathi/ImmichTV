@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,7 +57,7 @@ internal data class ScrubberPosition(val month: Int, val progress: Float)
 @Composable
 internal fun TimelineScrubber(
     months: List<TimelineMonth>,
-    position: ScrubberPosition,
+    position: () -> ScrubberPosition,
     isScrolling: Boolean,
     onMonthPreview: (month: Int) -> Unit,
     onMonthSelected: (month: Int) -> Unit,
@@ -76,11 +77,15 @@ internal fun TimelineScrubber(
     }
     fun monthTop(month: Int) = monthTops.getOrElse(month) { 1f }
 
-    val thumbFraction = if (isFocused) {
-        monthTop(selectedMonth)
-    } else {
-        val start = monthTop(position.month)
-        start + (monthTop(position.month + 1) - start) * position.progress
+    // Read inside layout/offset lambdas so scrolling moves the thumb without recomposing the rail.
+    val thumbFraction: () -> Float = {
+        if (isFocused) {
+            monthTop(selectedMonth)
+        } else {
+            val current = position()
+            val start = monthTop(current.month)
+            start + (monthTop(current.month + 1) - start) * current.progress
+        }
     }
 
     // Show the month name while scrolling, and for a moment after.
@@ -93,7 +98,6 @@ internal fun TimelineScrubber(
             showLabelAfterScroll = false
         }
     }
-    val labelMonth = (if (isFocused) selectedMonth else position.month).coerceIn(months.indices)
 
     // While focused, the thumb grows into a handle in the text colour, which stands out like the
     // white outline on a focused photo, and the track and year labels brighten.
@@ -104,7 +108,6 @@ internal fun TimelineScrubber(
 
     BoxWithConstraints(modifier = modifier.width(LabelAreaWidth + RailWidth)) {
         val railHeight = maxHeight - RailVerticalPadding * 2
-        val thumbY = railHeight * thumbFraction
 
         Box(
             modifier = Modifier
@@ -113,7 +116,7 @@ internal fun TimelineScrubber(
                 .fillMaxHeight()
                 .onFocusChanged { state ->
                     if (state.isFocused && !isFocused) {
-                        selectedMonth = position.month
+                        selectedMonth = position().month
                         hasMoved = false
                     }
                     isFocused = state.isFocused
@@ -168,7 +171,7 @@ internal fun TimelineScrubber(
             )
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(x = 0, y = (thumbY - thumbHeight / 2).roundToPx()) }
+                    .offset { IntOffset(x = 0, y = (railHeight.toPx() * thumbFraction() - thumbHeight.toPx() / 2).roundToInt()) }
                     .padding(start = TrackX - thumbWidth / 2)
                     .size(thumbWidth, thumbHeight)
                     .background(lerp(colors.primary, colors.onSurface, focus), RoundedCornerShape(thumbHeight / 2))
@@ -176,23 +179,55 @@ internal fun TimelineScrubber(
         }
 
         if (isFocused || showLabelAfterScroll) {
-            val labelY = (thumbY + RailVerticalPadding - LabelHeight / 2).coerceIn(0.dp, maxHeight - LabelHeight)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset { IntOffset(x = -RailWidth.roundToPx(), y = labelY.roundToPx()) }
-                    .height(LabelHeight)
-                    .background(MaterialTheme.colorScheme.inverseSurface, RoundedCornerShape(LabelHeight / 2))
-                    .padding(horizontal = 14.dp)
-            ) {
-                Text(
-                    text = formats.month(months[labelMonth].yearMonth),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.inverseOnSurface
-                )
-            }
+            ScrubberLabel(
+                months = months,
+                formats = formats,
+                isFocused = isFocused,
+                selectedMonth = selectedMonth,
+                position = position,
+                thumbFraction = thumbFraction,
+                railHeight = railHeight,
+                maxHeight = maxHeight,
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
         }
+    }
+}
+
+@Composable
+private fun ScrubberLabel(
+    months: List<TimelineMonth>,
+    formats: TimelineDateFormats,
+    isFocused: Boolean,
+    selectedMonth: Int,
+    position: () -> ScrubberPosition,
+    thumbFraction: () -> Float,
+    railHeight: Dp,
+    maxHeight: Dp,
+    modifier: Modifier = Modifier
+) {
+    // Only recompose the pill text when the month changes, not on every scrolled row.
+    val labelMonth by remember(months, isFocused, selectedMonth, position) {
+        derivedStateOf { (if (isFocused) selectedMonth else position().month).coerceIn(months.indices) }
+    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .offset {
+                val maxY = (maxHeight - LabelHeight).toPx().coerceAtLeast(0f)
+                val y = (railHeight.toPx() * thumbFraction() + RailVerticalPadding.toPx() - LabelHeight.toPx() / 2)
+                    .coerceIn(0f, maxY)
+                IntOffset(x = -RailWidth.roundToPx(), y = y.roundToInt())
+            }
+            .height(LabelHeight)
+            .background(MaterialTheme.colorScheme.inverseSurface, RoundedCornerShape(LabelHeight / 2))
+            .padding(horizontal = 14.dp)
+    ) {
+        Text(
+            text = formats.month(months[labelMonth].yearMonth),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.inverseOnSurface
+        )
     }
 }
 

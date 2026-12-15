@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -85,28 +87,33 @@ internal fun AssetViewer(
     val previous = layout.positionBefore(position)
     val next = layout.positionAfter(position)
 
-    // One player for every video shown while the viewer is open.
-    val player = remember { createPlayer() }
-    DisposableEffect(player) { onDispose { player.release() } }
+    // Created lazily on the first video, so photo-only browsing doesn't spin up ExoPlayer.
+    var player by remember { mutableStateOf<Player?>(null) }
+    DisposableEffect(player) {
+        val current = player
+        onDispose { current?.release() }
+    }
     val videoUri = if (isVideo) videoUrl(asset.id) else null
     LaunchedEffect(videoUri) {
         if (videoUri == null) {
-            player.stop()
-            player.clearMediaItems()
+            player?.stop()
+            player?.clearMediaItems()
         } else {
-            player.setMediaItem(MediaItem.fromUri(videoUri))
-            player.prepare()
-            player.play()
+            val active = player ?: createPlayer().also { player = it }
+            active.setMediaItem(MediaItem.fromUri(videoUri))
+            active.prepare()
+            active.play()
         }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
-    val playPause = rememberPlayPauseButtonState(player)
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player?.pause() }
+    val playPause = player?.let { rememberPlayPauseButtonState(it) }
+    val showPlay = playPause?.showPlay ?: false
 
     // Bumped to show the details again and restart the timer that hides them.
     var detailsShownAt by remember { mutableIntStateOf(0) }
     var showDetails by remember { mutableStateOf(true) }
     // A video that's paused, finished or failed keeps its controls on screen.
-    val keepDetails = isVideo && playPause.showPlay
+    val keepDetails = isVideo && showPlay
     LaunchedEffect(detailsShownAt, keepDetails) {
         showDetails = true
         if (keepDetails) return@LaunchedEffect
@@ -114,10 +121,16 @@ internal fun AssetViewer(
         showDetails = false
     }
 
+    LaunchedEffect(layout.assetCount) {
+        if (layout.assetCount == 0) onDismiss(position)
+    }
     LaunchedEffect(position.month, asset == null) {
         if (asset == null) onLoadMonth(position.month)
     }
     PreloadNeighbours(layout, position, previewUrl, onLoadMonth)
+
+    var imageFailed by remember(asset?.id) { mutableStateOf(false) }
+    var imageReloadKey by remember(asset?.id) { mutableIntStateOf(0) }
 
     fun show(newPosition: AssetPosition) {
         requestedPosition = newPosition
@@ -141,7 +154,7 @@ internal fun AssetViewer(
             if (!isVideo || !showDetails) focusRequester.requestFocus()
         }
         BackHandler(enabled = controlsFocused) { showDetails = false }
-        KeepScreenOn(isVideo && !playPause.showPlay)
+        KeepScreenOn(isVideo && player != null && !showPlay)
 
         Box(
             contentAlignment = Alignment.Center,
@@ -162,26 +175,34 @@ internal fun AssetViewer(
                     when (action) {
                         ViewerAction.Previous -> previous?.let(::show)
                         ViewerAction.Next -> next?.let(::show)
-                        ViewerAction.ToggleDetails -> if (showDetails) showDetails = false else detailsShownAt++
+                        ViewerAction.ToggleDetails -> if (!isVideo && imageFailed && event.key.isConfirmKey()) {
+                            imageFailed = false
+                            imageReloadKey++
+                        } else if (showDetails) {
+                            showDetails = false
+                        } else {
+                            detailsShownAt++
+                        }
                         ViewerAction.SeekBack, ViewerAction.SeekForward -> {
+                            val active = player
                             val keyEvent = event.nativeKeyEvent
                             // Holding the key skips at a steady pace rather than at the key repeat rate.
-                            if (keyEvent.repeatCount == 0 || keyEvent.eventTime - lastSeekAt >= SeekRepeatMillis) {
+                            if (active != null && (keyEvent.repeatCount == 0 || keyEvent.eventTime - lastSeekAt >= SeekRepeatMillis)) {
                                 lastSeekAt = keyEvent.eventTime
-                                if (action == ViewerAction.SeekBack) player.seekBack() else player.seekForward()
+                                if (action == ViewerAction.SeekBack) active.seekBack() else active.seekForward()
                             }
                             detailsShownAt++
                         }
                         ViewerAction.PlayPause -> {
-                            playPause.onClick()
+                            playPause?.onClick()
                             detailsShownAt++
                         }
                         ViewerAction.Play -> {
-                            Util.handlePlayButtonAction(player)
+                            player?.let { Util.handlePlayButtonAction(it) }
                             detailsShownAt++
                         }
                         ViewerAction.Pause -> {
-                            Util.handlePauseButtonAction(player)
+                            player?.let { Util.handlePauseButtonAction(it) }
                             detailsShownAt++
                         }
                         ViewerAction.FocusControls -> {
@@ -196,8 +217,31 @@ internal fun AssetViewer(
         ) {
             when {
                 asset == null -> CircularProgressIndicator()
-                asset.isImage -> ViewerImage(asset, thumbnailUrl(asset.id), previewUrl(asset.id))
-                else -> VideoSurface(player) { ViewerImage(asset, thumbnailUrl(asset.id), previewUrl(asset.id)) }
+                asset.isImage -> {
+                    ViewerImage(
+                        asset = asset,
+                        thumbnailUrl = thumbnailUrl(asset.id),
+                        previewUrl = previewUrl(asset.id),
+                        reloadKey = imageReloadKey,
+                        onError = { imageFailed = true },
+                        onSuccess = { imageFailed = false }
+                    )
+                    if (imageFailed) {
+                        MediaErrorCard(
+                            title = stringResource(R.string.photo_error_title),
+                            message = stringResource(R.string.photo_error_message),
+                            hint = stringResource(R.string.video_retry_hint)
+                        )
+                    }
+                }
+                else -> {
+                    val active = player
+                    if (active != null) {
+                        VideoSurface(active) { ViewerImage(asset, thumbnailUrl(asset.id), previewUrl(asset.id)) }
+                    } else {
+                        ViewerImage(asset, thumbnailUrl(asset.id), previewUrl(asset.id))
+                    }
+                }
             }
 
             AnimatedVisibility(
@@ -214,9 +258,10 @@ internal fun AssetViewer(
                         overallIndex = layout.overallIndexOf(position),
                         total = layout.assetCount
                     ) {
-                        if (!asset.isImage) {
+                        val active = player
+                        if (!asset.isImage && active != null) {
                             VideoControls(
-                                player = player,
+                                player = active,
                                 knownDuration = asset.duration,
                                 hasPrevious = previous != null,
                                 hasNext = next != null,
@@ -261,7 +306,14 @@ private fun KeepScreenOn(enabled: Boolean) {
 }
 
 @Composable
-private fun ViewerImage(asset: TimelineAsset, thumbnailUrl: String?, previewUrl: String?) {
+private fun ViewerImage(
+    asset: TimelineAsset,
+    thumbnailUrl: String?,
+    previewUrl: String?,
+    reloadKey: Int = 0,
+    onError: (() -> Unit)? = null,
+    onSuccess: (() -> Unit)? = null
+) {
     val context = LocalPlatformContext.current
     val request = remember(asset.id, previewUrl) {
         ImageRequest.Builder(context)
@@ -271,13 +323,19 @@ private fun ViewerImage(asset: TimelineAsset, thumbnailUrl: String?, previewUrl:
             .placeholder(thumbHashBitmap(asset.thumbhash)?.asImage())
             .build()
     }
-    AsyncImage(
-        model = request,
-        contentDescription = null,
-        contentScale = ContentScale.Fit,
-        modifier = Modifier.fillMaxSize()
-    )
+    key(asset.id, reloadKey) {
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            onError = onError?.let { callback -> { callback() } },
+            onSuccess = onSuccess?.let { callback -> { callback() } },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
 }
+
+private fun Key.isConfirmKey() = this == Key.DirectionCenter || this == Key.Enter || this == Key.NumPadEnter
 
 /** Starts fetching the photos either side, so moving left or right shows them straight away. */
 @Composable
@@ -289,8 +347,9 @@ private fun PreloadNeighbours(
 ) {
     val context = LocalPlatformContext.current
     val neighbours = listOfNotNull(layout.positionAfter(position), layout.positionBefore(position))
-    val neighbourIds = neighbours.map { layout.assetAt(it)?.id }
-    LaunchedEffect(neighbourIds) {
+    // Include each position so stepping between two unloaded months still triggers onLoadMonth.
+    val neighbourKeys = neighbours.map { it to layout.assetAt(it)?.id }
+    LaunchedEffect(neighbourKeys) {
         val imageLoader = SingletonImageLoader.get(context)
         neighbours.forEach { neighbour ->
             val asset = layout.assetAt(neighbour)
@@ -312,7 +371,8 @@ private fun AssetDetails(
     content: @Composable () -> Unit = {}
 ) {
     val formats = rememberTimelineDateFormats()
-    val numberFormat = remember { NumberFormat.getIntegerInstance() }
+    val locale = LocalConfiguration.current.locales[0]
+    val numberFormat = remember(locale) { NumberFormat.getIntegerInstance(locale) }
     val place = listOfNotNull(asset.city, asset.country).joinToString(", ")
 
     Column(

@@ -228,16 +228,27 @@ private fun UtilityActions(
                         focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface
                     )
                 ) {
-                    AsyncImage(
-                        model = profilePictureUrl,
-                        contentDescription = stringResource(R.string.profile),
+                    // Layer a tinted Icon underneath so it follows LocalContentColor across themes and focus.
+                    Box(
                         modifier = Modifier
                             .size(TopBarDefaults.ProfileIconSize)
                             .clip(CircleShape),
-                        contentScale = ContentScale.Crop,
-                        placeholder = painterResource(R.drawable.ic_account_circle),
-                        error = painterResource(R.drawable.ic_account_circle)
-                    )
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_account_circle),
+                            contentDescription = if (profilePictureUrl == null) stringResource(R.string.profile) else null,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (profilePictureUrl != null) {
+                            AsyncImage(
+                                model = profilePictureUrl,
+                                contentDescription = stringResource(R.string.profile),
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                    }
                 }
 
                 DropdownMenu(

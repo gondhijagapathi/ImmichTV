@@ -31,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
 @Module
@@ -44,7 +45,10 @@ object AppModule {
     ): DataStore<AppSettings> {
         return DataStoreFactory.create(
             serializer = AppSettingsSerializer(
-                AesGcmCipher { AesGcmCipher.androidKeystoreKey(SETTINGS_KEY_ALIAS) }
+                AesGcmCipher(
+                    keyProvider = { AesGcmCipher.androidKeystoreKey(SETTINGS_KEY_ALIAS) },
+                    resetKey = { AesGcmCipher.deleteAndroidKeystoreKey(SETTINGS_KEY_ALIAS) }
+                )
             ),
             // Settings encrypted with a key this device no longer has can't be recovered; start over.
             corruptionHandler = ReplaceFileCorruptionHandler { AppSettings() },
@@ -63,7 +67,11 @@ object AppModule {
     /** Shared by the API client and image loading so they reuse one connection pool. */
     @Provides
     @Singleton
-    fun provideOkHttpClient(): OkHttpClient = OkHttpClient()
+    fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(API_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .writeTimeout(API_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
 
     @Provides
     @Singleton
@@ -84,7 +92,8 @@ object AppModule {
         okHttpClient: OkHttpClient,
         preferenceRepository: PreferenceRepository
     ): OkHttpClient = okHttpClient.newBuilder()
-        .addInterceptor(ApiKeyInterceptor(preferenceRepository))
+        .readTimeout(MEDIA_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .addNetworkInterceptor(ApiKeyInterceptor(preferenceRepository))
         .build()
 
     @Provides
@@ -124,5 +133,9 @@ object AppModule {
 
     private const val SETTINGS_FILE_NAME = "app_settings"
     private const val SETTINGS_KEY_ALIAS = "app_settings_key"
+    private const val CONNECT_TIMEOUT_SECONDS = 15L
+    private const val API_READ_TIMEOUT_SECONDS = 30L
+    private const val API_WRITE_TIMEOUT_SECONDS = 30L
+    private const val MEDIA_READ_TIMEOUT_SECONDS = 60L
     private const val VIDEO_SEEK_INCREMENT_MS = 10_000L
 }

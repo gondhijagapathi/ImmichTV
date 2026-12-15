@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.IntSize
 import com.jagapathi.immichtv.util.ThumbHash
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.Base64
@@ -26,6 +27,11 @@ import kotlin.math.roundToInt
 
 // Placeholders are tiny (about 4 KB), so keeping a few hundred covers several screens of tiles.
 private val placeholderCache = LruCache<String, Bitmap>(512)
+
+/** Drops cached placeholder bitmaps, e.g. on sign-out. */
+internal fun clearThumbHashCache() {
+    placeholderCache.evictAll()
+}
 
 /** The placeholder for a base64 ThumbHash, or null if there's none or it can't be decoded. */
 internal fun thumbHashBitmap(hash: String?): Bitmap? {
@@ -55,20 +61,28 @@ internal fun rememberThumbHashPainter(hash: String?): Painter? {
 }
 
 /**
- * Starts decoding once its tile is in the composition. The decode isn't cancelled if the tile
- * scrolls away before it finishes: it's quick, and its result is cached for when the tile comes back.
+ * Starts decoding once its tile is in the composition and cancels pending work if the tile leaves
+ * before finishing, so rapid scrubbing doesn't queue hundreds of off-screen decodes ahead of
+ * visible tiles. Completed bitmaps stay in [placeholderCache].
  */
 private class ThumbHashPlaceholder(private val hash: String) : RememberObserver {
     val painter = ThumbHashPainter(placeholderCache.get(hash)?.asImageBitmap())
+    private var job: Job? = null
 
     override fun onRemembered() {
-        if (painter.image != null) return
-        decodeScope.launch { painter.image = thumbHashBitmap(hash)?.asImageBitmap() }
+        if (painter.image != null || job != null) return
+        job = decodeScope.launch { painter.image = thumbHashBitmap(hash)?.asImageBitmap() }
     }
 
-    override fun onForgotten() = Unit
+    override fun onForgotten() {
+        job?.cancel()
+        job = null
+    }
 
-    override fun onAbandoned() = Unit
+    override fun onAbandoned() {
+        job?.cancel()
+        job = null
+    }
 }
 
 private val decodeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

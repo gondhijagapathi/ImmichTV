@@ -9,10 +9,12 @@ import io.ktor.server.engine.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,16 +35,19 @@ import kotlin.concurrent.thread
  */
 class LocalAuthServer(
     private val preferredPort: Int = DEFAULT_PORT,
+    private val onError: (Throwable) -> Unit = {},
     private val onCredentialsReceived: suspend (serverUrl: String, apiKey: String) -> String?
 ) {
+    private val lock = Any()
     private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
+    private var stopped = false
     private val random = SecureRandom()
     private val failedAttempts = AtomicInteger(0)
 
     // CIO reports a failed bind (e.g. port already in use) to start() and also as an uncaught
-    // coroutine exception, which would crash the app. start() already handles it, so only log here.
+    // coroutine exception, which would crash the app. start() already handles it, so forward to onError.
     private val serverScope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, e ->
-        println("LocalAuthServer: ${e.message}")
+        onError(e)
     })
 
     private val _pairingCode = MutableStateFlow(newPairingCode())
@@ -53,22 +58,49 @@ class LocalAuthServer(
      * launches; if another app already holds it, any free port is used instead.
      */
     suspend fun start(): Int = withContext(Dispatchers.IO) {
+        if (synchronized(lock) { stopped }) throw CancellationException("LocalAuthServer already stopped")
         val started = try {
             startServer(preferredPort)
         } catch (e: Exception) {
             // A busy port surfaces as a cancellation, so only give up if we were really cancelled.
             ensureActive()
+            if (synchronized(lock) { stopped }) throw CancellationException("LocalAuthServer stopped while starting")
             startServer(0)
         }
-        server = started
+        val toStop = synchronized(lock) {
+            if (stopped) {
+                started
+            } else {
+                val previous = server
+                server = started
+                previous
+            }
+        }
+        if (toStop === started) {
+            started.stop(0, 0)
+            throw CancellationException("LocalAuthServer stopped while starting")
+        }
+        toStop?.stop(500, 1000)
         started.engine.resolvedConnectors().first().port
     }
 
     fun stop() {
-        val running = server ?: return
-        server = null
+        val running = synchronized(lock) {
+            stopped = true
+            server.also { server = null }
+        }
+        if (running == null) {
+            serverScope.cancel()
+            return
+        }
         // Stopping waits for in-flight responses, so keep it off the caller's (main) thread.
-        thread(name = "LocalAuthServer-stop") { running.stop(500, 1000) }
+        thread(name = "LocalAuthServer-stop", isDaemon = true) {
+            try {
+                running.stop(500, 1000)
+            } finally {
+                serverScope.cancel()
+            }
+        }
     }
 
     private fun startServer(port: Int) =
@@ -153,8 +185,8 @@ class LocalAuthServer(
         <form method="post">
             <h2>Immich TV Login</h2>
             ${error?.let { """<p class="error">${it.escapeHtml()}</p>""" } ?: ""}
-            <input type="url" name="serverUrl" placeholder="Server URL (https://...)" value="${serverUrl.escapeHtml()}" autocapitalize="off" required>
-            <input type="password" name="apiKey" placeholder="API Key" required>
+            <input type="url" name="serverUrl" placeholder="Server URL (https://...)" value="${serverUrl.escapeHtml()}" autocomplete="url" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+            <input type="password" name="apiKey" placeholder="API Key" autocomplete="off" required>
             <button type="submit">Login to TV</button>
         </form>
         """

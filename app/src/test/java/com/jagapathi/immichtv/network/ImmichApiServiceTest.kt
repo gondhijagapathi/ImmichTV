@@ -9,13 +9,18 @@ import io.ktor.client.request.HttpRequestData
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
+import com.jagapathi.immichtv.network.ImmichApiService.Companion.installApiKeyRedirectGuard
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.net.NoRouteToHostException
+import java.net.SocketException
 import java.time.Instant
 import java.time.LocalDate
 import java.util.Collections
@@ -300,5 +305,88 @@ class ImmichApiServiceTest {
             "Unexpected response. Is this an Immich server?",
             messageFor(HttpStatusCode.OK, "text/html", "<html>router login</html>")
         )
+        assertEquals(
+            "Couldn't connect to the server. Make sure it's running and reachable from the TV.",
+            NoRouteToHostException("unreachable").toUserMessage()
+        )
+        assertEquals(
+            "Connection to the server was interrupted. Try again.",
+            SocketException("reset").toUserMessage()
+        )
+    }
+
+    @Test
+    fun `getProfileImageUrl appends updatedAt when provided`() {
+        val apiService = ImmichApiService(jsonClient { error("No requests expected") }, mockConfig)
+        assertEquals(
+            "http://immich.local/api/users/u1/profile-image?updatedAt=2024-05-01T10:00:00Z",
+            apiService.getProfileImageUrl("u1", "http://immich.local", Instant.parse("2024-05-01T10:00:00Z"))
+        )
+    }
+
+    @Test
+    fun `getAllPeople stops if a server repeats the same page forever`() = runBlocking {
+        var requests = 0
+        val client = jsonClient {
+            requests++
+            respond(
+                """{"hasNextPage": true, "people": [{"id": "p1", "name": "Alice"}]}""",
+                HttpStatusCode.OK,
+                jsonHeaders
+            )
+        }
+
+        val people = ImmichApiService(client, mockConfig).getAllPeople()
+
+        assertEquals(2, requests)
+        assertEquals(listOf("p1"), people.map { it.id })
+    }
+
+    @Test
+    fun `redirect guard strips api key cross-origin and keeps it same-origin`() = runBlocking {
+        val seen = mutableListOf<Pair<String, String?>>()
+        val client = jsonClient { request ->
+            seen += request.url.toString() to request.headers[ApiKeyInterceptor.API_KEY_HEADER]
+            when (request.url.toString()) {
+                "http://localhost/api/users/me" -> respond(
+                    "",
+                    HttpStatusCode.Found,
+                    headersOf(HttpHeaders.Location, "http://localhost/api/v2/users/me")
+                )
+                "http://localhost/api/v2/users/me" -> respond(
+                    "",
+                    HttpStatusCode.Found,
+                    headersOf(HttpHeaders.Location, "http://evil.example.com/api/users/me")
+                )
+                else -> respond("""{"id": "u1"}""", HttpStatusCode.OK, jsonHeaders)
+            }
+        }.installApiKeyRedirectGuard()
+
+        ImmichApiService(client, mockConfig).getUserMe()
+
+        assertEquals(
+            listOf(
+                "http://localhost/api/users/me" to "dummy-key",
+                "http://localhost/api/v2/users/me" to "dummy-key",
+                "http://evil.example.com/api/users/me" to null
+            ),
+            seen
+        )
+    }
+
+    @Test
+    fun `invalid dates fail as SerializationException`() {
+        val json = Json { ignoreUnknownKeys = true }
+        val instantError = runCatching {
+            json.decodeFromString<ImmichUserDto>("""{"id": "u1", "profileChangedAt": "not-a-date"}""")
+        }.exceptionOrNull()
+        assertTrue(instantError is SerializationException)
+
+        val dateError = runCatching {
+            json.decodeFromString<com.jagapathi.immichtv.model.ImmichPersonResponseDto>(
+                """{"id": "p1", "birthDate": "not-a-date"}"""
+            )
+        }.exceptionOrNull()
+        assertTrue(dateError is SerializationException)
     }
 }

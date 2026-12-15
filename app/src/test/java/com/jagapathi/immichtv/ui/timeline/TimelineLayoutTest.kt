@@ -3,6 +3,7 @@ package com.jagapathi.immichtv.ui.timeline
 import com.jagapathi.immichtv.ui.components.GridRows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -111,6 +112,53 @@ class TimelineLayoutTest {
 
         assertEquals(AssetPosition(1, 0), layout.coerce(AssetPosition(1, 1)))
         assertEquals(AssetPosition(0, 1), layout.coerce(AssetPosition(0, 1)))
+    }
+
+    @Test
+    fun `gives distinct day header keys when local dates alternate across timezones`() {
+        val mixed = TimelineMonth(
+            bucket = "2024-05-01",
+            yearMonth = YearMonth.of(2024, 5),
+            count = 3,
+            assets = listOf(asset("in-1", 20), asset("us-1", 19), asset("in-2", 20))
+        )
+        val layout = TimelineLayout(listOf(mixed), columns = 7)
+
+        assertEquals(layout.items.size, layout.items.map { it.key }.toSet().size)
+        assertEquals(layout.rows.size, layout.rows.map { it.key }.toSet().size)
+    }
+
+    @Test
+    fun `moves out of an emptied month instead of spinning on nonexistent indices`() {
+        val march = TimelineMonth("2024-03-01", YearMonth.of(2024, 3), 1, listOf(asset("f", 2, 3)))
+        val layout = TimelineLayout(listOf(may, april.copy(assets = emptyList()), march), columns = 7)
+
+        assertEquals(AssetPosition(2, 0), layout.coerce(AssetPosition(1, 5)))
+        assertEquals(AssetPosition(0, 2), layout.positionBefore(AssetPosition(1, 5)))
+
+        val trailingEmpty = TimelineLayout(listOf(may, april.copy(assets = emptyList())), columns = 7)
+        assertEquals(AssetPosition(0, 2), trailingEmpty.coerce(AssetPosition(1, 0)))
+
+        val allEmpty = TimelineLayout(listOf(april.copy(assets = emptyList())), columns = 7)
+        assertEquals(AssetPosition(0, 0), allEmpty.coerce(AssetPosition(0, 3)))
+        assertNull(allEmpty.positionBefore(AssetPosition(0, 3)))
+        assertNull(allEmpty.positionAfter(AssetPosition(0, 0)))
+    }
+
+    @Test
+    fun `incremental layout matches a fresh one and reuses unchanged months`() {
+        val before = TimelineLayout(listOf(may, april), columns = 3)
+        val loadedApril = april.copy(assets = listOf(asset("d", 9, 4), asset("e", 1, 4)))
+        val incremental = TimelineLayout(listOf(may, loadedApril), columns = 3, previous = before)
+        val fresh = TimelineLayout(listOf(may, loadedApril), columns = 3)
+
+        assertEquals(fresh.items, incremental.items)
+        assertEquals(fresh.rows, incremental.rows)
+        assertEquals(fresh.assetCount, incremental.assetCount)
+        assertSame(before.rows[0], incremental.rows[0])
+        assertSame(before.rows[2], incremental.rows[2])
+        assertEquals(fresh.rowIndexOf(AssetPosition(1, 1)), incremental.rowIndexOf(AssetPosition(1, 1)))
+        assertEquals(fresh.itemIndexOf(AssetPosition(1, 1)), incremental.itemIndexOf(AssetPosition(1, 1)))
     }
 
     // In a grid 3 wide: June's days take rows of 3, 2, 1, 3 and 1 photos, unloaded July's photos rows of

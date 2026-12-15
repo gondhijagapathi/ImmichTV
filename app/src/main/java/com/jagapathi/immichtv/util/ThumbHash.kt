@@ -48,7 +48,7 @@ object ThumbHash {
         val h = (if (ratio > 1f) 32f / ratio else 32f).roundToInt()
         val argb = IntArray(w * h)
         // The cosine factors depend only on the column or the row, so work them out once each
-        // rather than for every pixel. Decoding happens on the main thread as tiles appear.
+        // rather than for every pixel. Decoding runs on a background thread as tiles appear.
         val nx = max(lx, if (hasAlpha) 5 else 3)
         val ny = max(ly, if (hasAlpha) 5 else 3)
         val cosX = FloatArray(w * nx) { i -> cos(PI / w * (i / nx + 0.5f) * (i % nx)).toFloat() }

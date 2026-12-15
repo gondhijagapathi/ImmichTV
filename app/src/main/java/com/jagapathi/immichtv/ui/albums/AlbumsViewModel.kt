@@ -49,8 +49,9 @@ class AlbumsViewModel @Inject constructor(
     }
 
     private suspend fun loadAlbums(userId: String): AlbumsUiState = try {
+        val serverUrl = apiService.baseUrl ?: throw IllegalStateException("Server URL not configured")
         val albums = apiService.getAllAlbums().map { album ->
-            album.toAlbumUi(userId) { apiService.getAssetThumbnailUrl(it, ThumbnailSize.Thumbnail) }
+            album.toAlbumUi(userId) { apiService.getAssetThumbnailUrl(it, ThumbnailSize.Thumbnail, serverUrl) }
         }
         AlbumsUiState.Ready(groupByYear(albums))
     } catch (e: CancellationException) {

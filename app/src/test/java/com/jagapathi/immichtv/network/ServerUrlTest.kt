@@ -19,4 +19,12 @@ class ServerUrlTest {
         assertNull(normalizeServerUrl("ftp://photos.example.com"))
         assertNull(normalizeServerUrl(""))
     }
+
+    @Test
+    fun `rejects queries, fragments, and embedded credentials`() {
+        assertNull(normalizeServerUrl("https://photos.example.com?foo=bar"))
+        assertNull(normalizeServerUrl("https://photos.example.com/#section"))
+        assertNull(normalizeServerUrl("https://user:pass@photos.example.com"))
+        assertNull(normalizeServerUrl("https://user@photos.example.com"))
+    }
 }

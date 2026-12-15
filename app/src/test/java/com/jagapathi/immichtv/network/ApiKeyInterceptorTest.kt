@@ -8,6 +8,10 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 
 class ApiKeyInterceptorTest {
 
@@ -53,5 +57,56 @@ class ApiKeyInterceptorTest {
         config.baseUrl = null
         config.apiKey = null
         assertNull(sentApiKey("https://photos.example.com/api/people/p1/thumbnail"))
+    }
+
+    @Test
+    fun `strips a carried-over key on cross-origin requests and redirects`() {
+        var targetKey: String? = "not-called"
+        var originKey: String? = null
+        ServerSocket(0).use { target ->
+            ServerSocket(0).use { origin ->
+                target.soTimeout = 5_000
+                origin.soTimeout = 5_000
+                val targetThread = thread {
+                    target.accept().use { socket ->
+                        targetKey = readHeader(socket.getInputStream(), ApiKeyInterceptor.API_KEY_HEADER)
+                        socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                    }
+                }
+                val originThread = thread {
+                    origin.accept().use { socket ->
+                        originKey = readHeader(socket.getInputStream(), ApiKeyInterceptor.API_KEY_HEADER)
+                        val response = "HTTP/1.1 302 Found\r\n" +
+                            "Location: http://127.0.0.1:${target.localPort}/stolen\r\n" +
+                            "Content-Length: 0\r\n\r\n"
+                        socket.getOutputStream().write(response.toByteArray())
+                    }
+                }
+                config.baseUrl = "http://127.0.0.1:${origin.localPort}"
+                val client = OkHttpClient.Builder()
+                    .addNetworkInterceptor(ApiKeyInterceptor(config))
+                    .build()
+                client.newCall(Request.Builder().url("http://127.0.0.1:${origin.localPort}/api/assets/1").build())
+                    .execute().close()
+                originThread.join(5_000)
+                targetThread.join(5_000)
+            }
+        }
+        assertEquals("secret", originKey)
+        assertNull(targetKey)
+    }
+
+    private fun readHeader(stream: java.io.InputStream, name: String): String? {
+        val reader = BufferedReader(InputStreamReader(stream))
+        var found: String? = null
+        while (true) {
+            val line = reader.readLine() ?: break
+            if (line.isEmpty()) break
+            val sep = line.indexOf(':')
+            if (sep > 0 && line.substring(0, sep).equals(name, ignoreCase = true)) {
+                found = line.substring(sep + 1).trim()
+            }
+        }
+        return found
     }
 }

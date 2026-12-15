@@ -9,5 +9,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  */
 fun normalizeServerUrl(input: String): String? {
     val url = input.trim().trimEnd('/')
-    return url.takeIf { it.toHttpUrlOrNull() != null }
+    val parsed = url.toHttpUrlOrNull() ?: return null
+    if (parsed.encodedQuery != null || parsed.encodedFragment != null ||
+        parsed.username.isNotEmpty() || parsed.password.isNotEmpty()
+    ) {
+        return null
+    }
+    return url
 }

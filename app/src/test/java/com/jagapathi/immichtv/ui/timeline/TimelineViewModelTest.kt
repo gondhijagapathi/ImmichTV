@@ -141,4 +141,33 @@ class TimelineViewModelTest {
         viewModel.retry()
         assertEquals(2, viewModel.awaitLayout().months.size)
     }
+
+    @Test
+    fun `retryFailedMonths reloads failed months and full retry clears monthError`() = runBlocking<Unit> {
+        var failMonth = true
+        val viewModel = viewModel { request ->
+            when {
+                request.url.encodedPath == "/api/timeline/buckets" -> respondJson(buckets)
+                failMonth -> respondJson("{}", HttpStatusCode.InternalServerError)
+                else -> respondJson(bucket("a1", "a2"))
+            }
+        }
+        viewModel.awaitLayout()
+
+        viewModel.loadMonths(0..0)
+        assertNotNull(viewModel.monthError.await { it != null })
+
+        // Full reload resets the stale month error even when the month itself stays unloaded.
+        viewModel.retry()
+        viewModel.monthError.await { it == null }
+        viewModel.awaitLayout { it.months[0].assets == null }
+
+        viewModel.loadMonths(0..0)
+        assertNotNull(viewModel.monthError.await { it != null })
+
+        failMonth = false
+        viewModel.retryFailedMonths()
+        assertNotNull(viewModel.awaitLayout { it.months[0].assets != null }.months[0].assets)
+        viewModel.monthError.await { it == null }
+    }
 }

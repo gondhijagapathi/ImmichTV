@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,6 +19,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -25,9 +27,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.LocalContentColor
+import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.util.QrCodeGenerator
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -36,13 +42,14 @@ fun AuthScreen(
     viewModel: AuthViewModel,
     onLoginSuccess: () -> Unit
 ) {
-    val serverUrl by viewModel.serverUrl.collectAsState()
-    val apiKey by viewModel.apiKey.collectAsState()
-    val errorMessage by viewModel.errorMessage.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
-    val loginSuccess by viewModel.loginSuccessEvent.collectAsState()
-    val pairingUrl by viewModel.pairingUrl.collectAsState()
-    val isPairingUnavailable by viewModel.isPairingUnavailable.collectAsState()
+    val serverUrl by viewModel.serverUrl.collectAsStateWithLifecycle()
+    val apiKey by viewModel.apiKey.collectAsStateWithLifecycle()
+    val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
+    val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+    val loginSuccess by viewModel.loginSuccessEvent.collectAsStateWithLifecycle()
+    val pairingUrl by viewModel.pairingUrl.collectAsStateWithLifecycle()
+    val isPairingUnavailable by viewModel.isPairingUnavailable.collectAsStateWithLifecycle()
+    val isPairingStarting by viewModel.isPairingStarting.collectAsStateWithLifecycle()
 
     LaunchedEffect(loginSuccess) {
         if (loginSuccess) {
@@ -64,7 +71,7 @@ fun AuthScreen(
             modifier = Modifier.weight(1f)
         ) {
             Text(
-                text = "Scan to Login",
+                text = stringResource(R.string.auth_scan_title),
                 fontSize = 24.sp,
                 modifier = Modifier.padding(bottom = 16.dp)
             )
@@ -75,16 +82,16 @@ fun AuthScreen(
                 }
                 Image(
                     bitmap = qrCodeBitmap,
-                    contentDescription = "QR Code",
+                    contentDescription = stringResource(R.string.auth_qr_description),
                     modifier = Modifier.size(250.dp)
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "Visit: $url",
+                    text = stringResource(R.string.auth_visit_url, url),
                     fontSize = 14.sp
                 )
                 Text(
-                    text = "on your phone (same Wi-Fi)",
+                    text = stringResource(R.string.auth_same_wifi),
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 4.dp)
                 )
@@ -93,15 +100,18 @@ fun AuthScreen(
                     modifier = Modifier.size(250.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (isPairingUnavailable) {
-                            "Phone login isn't available right now. Use manual login instead."
-                        } else {
-                            "Connect the TV to Wi-Fi or Ethernet to log in with your phone."
-                        },
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center
-                    )
+                    if (isPairingStarting) {
+                        CircularProgressIndicator()
+                    } else {
+                        Text(
+                            text = stringResource(
+                                if (isPairingUnavailable) R.string.auth_pairing_unavailable
+                                else R.string.auth_connect_network
+                            ),
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
         }
@@ -112,7 +122,7 @@ fun AuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "Manual Login",
+                text = stringResource(R.string.auth_manual_title),
                 fontSize = 24.sp,
                 modifier = Modifier.padding(bottom = 24.dp)
             )
@@ -120,9 +130,13 @@ fun AuthScreen(
             TvTextField(
                 value = serverUrl,
                 onValueChange = viewModel::onServerUrlChange,
-                label = "Server URL",
-                placeholder = "https://your-immich-instance.com",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next)
+                label = stringResource(R.string.auth_server_url),
+                placeholder = stringResource(R.string.auth_server_url_placeholder),
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Next
+                )
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -130,9 +144,13 @@ fun AuthScreen(
             TvTextField(
                 value = apiKey,
                 onValueChange = viewModel::onApiKeyChange,
-                label = "API Key",
+                label = stringResource(R.string.auth_api_key),
                 visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done)
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done
+                )
             )
 
             Spacer(modifier = Modifier.height(32.dp))
@@ -145,13 +163,13 @@ fun AuthScreen(
                 enabled = !isLoading
             ) {
                 if (isLoading) {
-                    androidx.compose.material3.CircularProgressIndicator(
+                    CircularProgressIndicator(
                         modifier = Modifier.size(24.dp),
-                        color = androidx.compose.ui.graphics.Color.White,
+                        color = LocalContentColor.current,
                         strokeWidth = 2.dp
                     )
                 } else {
-                    Text("Login")
+                    Text(stringResource(R.string.auth_login))
                 }
             }
 
@@ -159,7 +177,7 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
                     text = errorMessage!!,
-                    color = androidx.compose.ui.graphics.Color.Red,
+                    color = MaterialTheme.colorScheme.error,
                     fontSize = 12.sp
                 )
             }

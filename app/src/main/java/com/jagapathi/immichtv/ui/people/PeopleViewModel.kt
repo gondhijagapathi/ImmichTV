@@ -48,8 +48,9 @@ class PeopleViewModel @Inject constructor(
     }
 
     private suspend fun loadPeople(): PeopleUiState = try {
+        val serverUrl = apiService.baseUrl ?: throw IllegalStateException("Server URL not configured")
         val people = apiService.getAllPeople().listedPeople().map { person ->
-            person.toPersonUi(apiService.getPersonThumbnailUrl(person.id, person.updatedAt))
+            person.toPersonUi(apiService.getPersonThumbnailUrl(person.id, person.updatedAt, serverUrl))
         }
         PeopleUiState.Ready(people)
     } catch (e: CancellationException) {

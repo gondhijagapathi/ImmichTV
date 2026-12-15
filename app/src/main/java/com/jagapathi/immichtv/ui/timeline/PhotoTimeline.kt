@@ -12,10 +12,13 @@ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -23,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -39,7 +43,7 @@ import androidx.compose.ui.draw.paint
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
@@ -51,7 +55,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.LocalPlatformContext
@@ -148,12 +156,15 @@ private fun TimelineContent(
 
     // Made once here rather than in each header: building the formats is slow.
     val dateFormats = rememberTimelineDateFormats()
-    val today = remember { LocalDate.now() }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { today = LocalDate.now() }
 
     // Shared by every tile, so tiles whose photo didn't change skip recomposing when a month loads.
     val openViewer = remember { { position: AssetPosition -> viewerPosition = position } }
     val onTileFocusRequested = remember { { pendingFocusKey = null } }
     val badges = rememberTileBadges()
+    val focusColor = MaterialTheme.colorScheme.onSurface
+    val focusBorder = remember(focusColor) { BorderStroke(TileFocusBorderWidth, focusColor) }
     val columnFocus = remember {
         ColumnFocus(isScrolling = { listState.isScrollInProgress }) { currentLayout.gridRows() }
     }
@@ -177,13 +188,17 @@ private fun TimelineContent(
     }
 
     fun focusTile(position: AssetPosition) {
-        val layoutNow = currentLayout
-        val index = itemOffset + (layoutNow.rowIndexOf(position) ?: return)
         scope.launch {
+            val target = currentLayout.coerce(position)
+            val index = itemOffset + (currentLayout.rowIndexOf(target) ?: return@launch)
             if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
                 listState.scrollToItem(index)
             }
-            pendingFocusKey = layoutNow.tileKey(position)
+            // Re-check after scrolling in case a month finished loading and changed layout size.
+            val settled = currentLayout.coerce(target)
+            if (currentLayout.rowIndexOf(settled) != null) {
+                pendingFocusKey = currentLayout.tileKey(settled)
+            }
         }
     }
 
@@ -250,7 +265,8 @@ private fun TimelineContent(
                                         onFocusRequested = onTileFocusRequested,
                                         onClick = openViewer,
                                         columnFocus = columnFocus,
-                                        badges = badges
+                                        badges = badges,
+                                        focusBorder = focusBorder
                                     )
                                 }
                             }
@@ -282,16 +298,42 @@ private fun TimelineContent(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 16.dp)
+                .padding(horizontal = TimelineDefaults.HorizontalPadding, vertical = 16.dp)
         ) {
-            Text(
-                text = monthError.orEmpty(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer,
+            var retryFocused by remember { mutableStateOf(false) }
+            DisposableEffect(Unit) {
+                onDispose { if (retryFocused) gridFocusRequester.requestFocus() }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
+            ) {
+                Text(
+                    text = monthError.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Button(
+                    onClick = {
+                        viewModel.retryFailedMonths()
+                        gridFocusRequester.requestFocus()
+                    },
+                    colors = ButtonDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.15f),
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        focusedContainerColor = MaterialTheme.colorScheme.onErrorContainer,
+                        focusedContentColor = MaterialTheme.colorScheme.errorContainer
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.onFocusChanged { retryFocused = it.isFocused }
+                ) {
+                    Text(stringResource(R.string.retry), style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
     }
 
@@ -324,7 +366,7 @@ private fun GridScrubber(
     modifier: Modifier = Modifier
 ) {
     val currentLayout by rememberUpdatedState(layout)
-    val position by remember(listState, itemOffset) {
+    val position = remember(listState, itemOffset) {
         derivedStateOf {
             val index = listState.firstVisibleItemIndex - itemOffset
             ScrubberPosition(currentLayout.monthAt(index), currentLayout.progressInMonth(index))
@@ -332,7 +374,7 @@ private fun GridScrubber(
     }
     TimelineScrubber(
         months = layout.months,
-        position = position,
+        position = remember(position) { { position.value } },
         isScrolling = listState.isScrollInProgress,
         onMonthPreview = onMonthPreview,
         onMonthSelected = onMonthSelected,
@@ -380,7 +422,8 @@ private fun AssetTile(
     onFocusRequested: () -> Unit,
     onClick: (AssetPosition) -> Unit,
     columnFocus: ColumnFocus<AssetPosition>,
-    badges: TileBadges
+    badges: TileBadges,
+    focusBorder: BorderStroke
 ) {
     val focusRequester = remember { FocusRequester() }
 
@@ -395,7 +438,7 @@ private fun AssetTile(
         Modifier
     } else {
         val description = listOfNotNull(
-            if (asset.duration != null) stringResource(R.string.video) else null,
+            if (!asset.isImage) stringResource(R.string.video) else null,
             if (asset.isFavorite) stringResource(R.string.favorite) else null
         ).joinToString()
         // Loads the thumbnail at the tile's size, as AsyncImage does.
@@ -409,7 +452,7 @@ private fun AssetTile(
     }
     Box(
         modifier = Modifier
-            .focusIndication(focusedGrowth = TileFocusGrowth, border = TileFocusBorder, shape = TimelineDefaults.TileShape)
+            .focusIndication(focusedGrowth = TileFocusGrowth, border = focusBorder, shape = TimelineDefaults.TileShape)
             .aspectRatio(1f)
             .focusRequester(focusRequester)
             .columnFocus(position, columnFocus)
@@ -476,9 +519,9 @@ internal fun formatDuration(duration: Duration): String = duration.toComponents 
 private const val HeaderKey = "header"
 private const val MonthLoadDelayMillis = 150L
 
-private val TileFocusBorder = BorderStroke(3.dp, Color.White)
+private val TileFocusBorderWidth = 3.dp
 // Grows into the gap around the tile, leaving about 1dp between its outline and the next tile.
-private val TileFocusGrowth = TimelineDefaults.TileSpacing - TileFocusBorder.width / 2 - 1.dp
+private val TileFocusGrowth = TimelineDefaults.TileSpacing - TileFocusBorderWidth / 2 - 1.dp
 
 internal object TimelineDefaults {
     const val Columns = 7
