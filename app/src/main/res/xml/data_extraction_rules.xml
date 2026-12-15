@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Settings (including API keys) are encrypted with a Keystore key that never leaves the device,
+<!-- Settings (including session tokens) are encrypted with a Keystore key that never leaves the device,
      so a restored copy can't be decrypted. Keep them out of backups and device transfers. -->
 <data-extraction-rules>
     <cloud-backup>

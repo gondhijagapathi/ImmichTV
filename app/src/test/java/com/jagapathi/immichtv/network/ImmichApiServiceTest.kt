@@ -9,7 +9,8 @@ import io.ktor.client.request.HttpRequestData
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
-import com.jagapathi.immichtv.network.ImmichApiService.Companion.installApiKeyRedirectGuard
+import com.jagapathi.immichtv.network.ImmichApiService.Companion.installAuthRedirectGuard
+import io.ktor.http.content.TextContent
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
@@ -29,7 +30,7 @@ class ImmichApiServiceTest {
 
     private val mockConfig = object : ImmichApiConfig {
         override val baseUrl: String = "http://localhost"
-        override val apiKey: String = "dummy-key"
+        override val accessToken: String = "dummy-token"
     }
 
     private fun jsonClient(handler: MockRequestHandler) = HttpClient(MockEngine(handler)) {
@@ -295,7 +296,7 @@ class ImmichApiServiceTest {
             error("unreachable")
         }
 
-        assertEquals("Invalid API key.", messageFor(HttpStatusCode.Unauthorized))
+        assertEquals("Your session has expired. Sign in again.", messageFor(HttpStatusCode.Unauthorized))
         assertEquals("No Immich server found at this address.", messageFor(HttpStatusCode.NotFound))
         assertEquals(
             "The Immich server had an error (HTTP 502). Try again later.",
@@ -343,10 +344,53 @@ class ImmichApiServiceTest {
     }
 
     @Test
-    fun `redirect guard strips api key cross-origin and keeps it same-origin`() = runBlocking {
+    fun `login posts email and password with device headers`() = runBlocking {
+        var captured: HttpRequestData? = null
+        val client = jsonClient { request ->
+            captured = request
+            respond(
+                """{"accessToken": "tok-1", "userId": "u1", "userEmail": "a@b.c", "name": "Asha"}""",
+                HttpStatusCode.Created,
+                jsonHeaders
+            )
+        }
+
+        val response = ImmichApiService(client, mockConfig, deviceModel = "BRAVIA 4K")
+            .login("http://immich.local/", "a@b.c", "secret")
+
+        assertEquals("tok-1", response.accessToken)
+        assertEquals("u1", response.userId)
+        val request = captured!!
+        assertEquals("http://immich.local/api/auth/login", request.url.toString())
+        assertEquals(HttpMethod.Post, request.method)
+        assertEquals("BRAVIA 4K", request.headers["devicemodel"])
+        assertEquals("Android TV", request.headers["devicetype"])
+        val body = (request.body as TextContent).text
+        assertTrue(body.contains("\"email\":\"a@b.c\""))
+        assertTrue(body.contains("\"password\":\"secret\""))
+    }
+
+    @Test
+    fun `logout posts bearer token to auth logout`() = runBlocking {
+        var captured: HttpRequestData? = null
+        val client = jsonClient { request ->
+            captured = request
+            respond("""{"successful": true, "redirectUri": "/auth/login"}""", HttpStatusCode.OK, jsonHeaders)
+        }
+
+        ImmichApiService(client, mockConfig).logout()
+
+        val request = captured!!
+        assertEquals("http://localhost/api/auth/logout", request.url.toString())
+        assertEquals(HttpMethod.Post, request.method)
+        assertEquals("Bearer dummy-token", request.headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun `redirect guard strips auth header cross-origin and keeps it same-origin`() = runBlocking {
         val seen = mutableListOf<Pair<String, String?>>()
         val client = jsonClient { request ->
-            seen += request.url.toString() to request.headers[ApiKeyInterceptor.API_KEY_HEADER]
+            seen += request.url.toString() to request.headers[HttpHeaders.Authorization]
             when (request.url.toString()) {
                 "http://localhost/api/users/me" -> respond(
                     "",
@@ -360,14 +404,14 @@ class ImmichApiServiceTest {
                 )
                 else -> respond("""{"id": "u1"}""", HttpStatusCode.OK, jsonHeaders)
             }
-        }.installApiKeyRedirectGuard()
+        }.installAuthRedirectGuard()
 
         ImmichApiService(client, mockConfig).getUserMe()
 
         assertEquals(
             listOf(
-                "http://localhost/api/users/me" to "dummy-key",
-                "http://localhost/api/v2/users/me" to "dummy-key",
+                "http://localhost/api/users/me" to "Bearer dummy-token",
+                "http://localhost/api/v2/users/me" to "Bearer dummy-token",
                 "http://evil.example.com/api/users/me" to null
             ),
             seen

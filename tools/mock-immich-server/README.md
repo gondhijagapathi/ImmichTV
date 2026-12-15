@@ -2,8 +2,8 @@
 
 A stand-in Immich server for trying ImmichTV without a real library. It makes up a library of
 photos and videos over the last few years and serves it through the parts of the Immich API the
-app uses: `users/me`, `people`, `people/{id}`, `people/{id}/statistics`, `albums`, `albums/{id}`,
-`timeline/buckets`, `timeline/bucket`, person and asset thumbnails, and video playback. Response
+app uses: `auth/login`, `auth/logout`, `users/me`, `people`, `people/{id}`, `people/{id}/statistics`,
+`albums`, `albums/{id}`, `timeline/buckets`, `timeline/bucket`, person and asset thumbnails, and video playback. Response
 shapes follow Immich's OpenAPI spec.
 
 The library comes with a dozen albums covering what the Albums tab shows: albums shared with you
@@ -30,7 +30,8 @@ python3 tools/mock-immich-server/mock_immich_server.py
 Then log in on the TV with:
 
 - Server URL: `http://10.0.2.2:2283` from the Android emulator, or `http://<this computer's IP>:2283` from a real TV
-- API key: `test-api-key`
+- Email: `demo@example.com`
+- Password: `password`
 
 ## Real photos
 
@@ -66,5 +67,6 @@ with another seed, sign out and log in again, since each seed makes a different 
 | `--legacy-albums` | off | Lists albums like Immich before v3: only your own unless `shared=true` is sent, with the owner as a separate field |
 | `--photos` | none | A folder of real photos to show instead of generated images (see above) |
 | `--port` | 2283 | |
-| `--api-key` | `test-api-key` | |
+| `--email` | `demo@example.com` | |
+| `--password` | `password` | |
 | `--cache-dir` | `~/.cache/mock-immich-server` | Where generated images and videos are kept |

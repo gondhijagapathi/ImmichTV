@@ -17,8 +17,8 @@ import javax.net.ssl.SSLException
 /** Turns a failed Immich request into a message that makes sense on the TV screen. */
 fun Throwable.toUserMessage(): String = when (this) {
     is ClientRequestException -> when (response.status.value) {
-        401 -> "Invalid API key."
-        403 -> "This API key is missing permissions ImmichTV needs."
+        401 -> "Your session has expired. Sign in again."
+        403 -> "You don't have permission to view this."
         404 -> "No Immich server found at this address."
         else -> "The server rejected the request (HTTP ${response.status.value})."
     }

@@ -1,6 +1,7 @@
 package com.jagapathi.immichtv.di
 
 import android.content.Context
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
@@ -19,7 +20,7 @@ import com.jagapathi.immichtv.data.AesGcmCipher
 import com.jagapathi.immichtv.data.AppSettings
 import com.jagapathi.immichtv.data.AppSettingsSerializer
 import com.jagapathi.immichtv.data.PreferenceRepository
-import com.jagapathi.immichtv.network.ApiKeyInterceptor
+import com.jagapathi.immichtv.network.AuthInterceptor
 import com.jagapathi.immichtv.network.ImmichApiService
 import com.jagapathi.immichtv.ui.video.VideoPlayerFactory
 import dagger.Module
@@ -81,7 +82,8 @@ object AppModule {
     ): ImmichApiService {
         return ImmichApiService(
             client = ImmichApiService.createDefaultClient(okHttpClient),
-            config = preferenceRepository
+            config = preferenceRepository,
+            deviceModel = Build.MODEL.orEmpty()
         )
     }
 
@@ -93,7 +95,7 @@ object AppModule {
         preferenceRepository: PreferenceRepository
     ): OkHttpClient = okHttpClient.newBuilder()
         .readTimeout(MEDIA_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .addNetworkInterceptor(ApiKeyInterceptor(preferenceRepository))
+        .addNetworkInterceptor(AuthInterceptor(preferenceRepository))
         .build()
 
     @Provides

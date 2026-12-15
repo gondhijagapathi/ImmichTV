@@ -1,6 +1,8 @@
 package com.jagapathi.immichtv.network
 
 import com.jagapathi.immichtv.model.ImmichAlbumDto
+import com.jagapathi.immichtv.model.ImmichLoginRequestDto
+import com.jagapathi.immichtv.model.ImmichLoginResponseDto
 import com.jagapathi.immichtv.model.ImmichPeopleDto
 import com.jagapathi.immichtv.model.ImmichPersonResponseDto
 import com.jagapathi.immichtv.model.ImmichPersonStatisticsDto
@@ -13,6 +15,9 @@ import io.ktor.client.call.*
 import io.ktor.client.engine.okhttp.*
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.request.*
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
 import io.ktor.http.encodeURLQueryComponent
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.util.AttributeKey
@@ -26,10 +31,11 @@ import java.time.Instant
 
 class ImmichApiService(
     private val client: HttpClient = createDefaultClient(),
-    private val config: ImmichApiConfig
+    private val config: ImmichApiConfig,
+    private val deviceModel: String = ""
 ) {
     val baseUrl: String? get() = config.baseUrl
-    val apiKey: String? get() = config.apiKey
+    val accessToken: String? get() = config.accessToken
 
     private fun getFullUrl(baseUrl: String, endpoint: String): String {
         val normalizedBase = baseUrl.trim().trimEnd('/')
@@ -46,16 +52,43 @@ class ImmichApiService(
         return override ?: config.baseUrl ?: throw IllegalStateException("Server URL not configured")
     }
 
-    private fun requireApiKey(override: String?): String {
-        return override ?: config.apiKey ?: throw IllegalStateException("API Key not configured")
+    private fun requireAccessToken(override: String?): String {
+        return override ?: config.accessToken ?: throw IllegalStateException("Access token not configured")
     }
 
-    suspend fun getUserMe(serverUrl: String? = null, apiKey: String? = null): ImmichUserDto {
+    private fun HttpRequestBuilder.bearerAuth(token: String) {
+        header(HttpHeaders.Authorization, AuthInterceptor.bearer(token))
+    }
+
+    /** Signs in with email and password and returns a server session token. */
+    suspend fun login(serverUrl: String, email: String, password: String): ImmichLoginResponseDto =
+        withContext(Dispatchers.IO) {
+            client.post(getFullUrl(serverUrl, "auth/login")) {
+                contentType(ContentType.Application.Json)
+                // Shown under Account Settings -> Devices on the Immich server.
+                if (deviceModel.isNotBlank()) header("devicemodel", deviceModel)
+                header("devicetype", "Android TV")
+                setBody(ImmichLoginRequestDto(email, password))
+            }.body()
+        }
+
+    /** Revokes the current session on the server. */
+    suspend fun logout(serverUrl: String? = null, accessToken: String? = null) {
         val url = requireBaseUrl(serverUrl)
-        val key = requireApiKey(apiKey)
+        val token = requireAccessToken(accessToken)
+        withContext(Dispatchers.IO) {
+            client.post(getFullUrl(url, "auth/logout")) {
+                bearerAuth(token)
+            }
+        }
+    }
+
+    suspend fun getUserMe(serverUrl: String? = null, accessToken: String? = null): ImmichUserDto {
+        val url = requireBaseUrl(serverUrl)
+        val token = requireAccessToken(accessToken)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(url, "users/me")) {
-                header("x-api-key", key)
+                bearerAuth(token)
             }.body()
         }
     }
@@ -72,10 +105,10 @@ class ImmichApiService(
 
     suspend fun getAlbums(shared: Boolean? = null): List<ImmichAlbumDto> {
         val url = requireBaseUrl(null)
-        val key = requireApiKey(null)
+        val token = requireAccessToken(null)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(url, "albums")) {
-                header("x-api-key", key)
+                bearerAuth(token)
                 parameter("shared", shared)
             }.body()
         }
@@ -94,10 +127,10 @@ class ImmichApiService(
 
     suspend fun getAlbum(id: String): ImmichAlbumDto {
         val url = requireBaseUrl(null)
-        val key = requireApiKey(null)
+        val token = requireAccessToken(null)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(url, "albums/$id")) {
-                header("x-api-key", key)
+                bearerAuth(token)
                 // Servers before Immich v3 send every asset in the album unless told not to.
                 parameter("withoutAssets", true)
             }.body()
@@ -106,10 +139,10 @@ class ImmichApiService(
 
     suspend fun getPeople(page: Int = 1, size: Int = PEOPLE_PAGE_SIZE): ImmichPeopleDto {
         val url = requireBaseUrl(null)
-        val key = requireApiKey(null)
+        val token = requireAccessToken(null)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(url, "people")) {
-                header("x-api-key", key)
+                bearerAuth(token)
                 parameter("page", page)
                 parameter("size", size)
             }.body()
@@ -140,10 +173,10 @@ class ImmichApiService(
 
     suspend fun getPerson(id: String): ImmichPersonResponseDto {
         val url = requireBaseUrl(null)
-        val key = requireApiKey(null)
+        val token = requireAccessToken(null)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(url, "people/$id")) {
-                header("x-api-key", key)
+                bearerAuth(token)
             }.body()
         }
     }
@@ -151,10 +184,10 @@ class ImmichApiService(
     /** Counts the photos and videos of a person, leaving out archived ones as the timeline does. */
     suspend fun getPersonStatistics(id: String): ImmichPersonStatisticsDto {
         val url = requireBaseUrl(null)
-        val key = requireApiKey(null)
+        val token = requireAccessToken(null)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(url, "people/$id/statistics")) {
-                header("x-api-key", key)
+                bearerAuth(token)
             }.body()
         }
     }
@@ -176,10 +209,10 @@ class ImmichApiService(
     /** Lists the months that have assets matching [query], newest first. */
     suspend fun getTimeBuckets(query: TimelineQuery): List<TimeBucketDto> {
         val url = requireBaseUrl(null)
-        val key = requireApiKey(null)
+        val token = requireAccessToken(null)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(url, "timeline/buckets")) {
-                header("x-api-key", key)
+                bearerAuth(token)
                 timelineFilters(query)
             }.body()
         }
@@ -188,10 +221,10 @@ class ImmichApiService(
     /** Fetches the assets of one month, newest first. [timeBucket] comes from [getTimeBuckets]. */
     suspend fun getTimeBucket(timeBucket: String, query: TimelineQuery): TimeBucketAssetsDto {
         val url = requireBaseUrl(null)
-        val key = requireApiKey(null)
+        val token = requireAccessToken(null)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(url, "timeline/bucket")) {
-                header("x-api-key", key)
+                bearerAuth(token)
                 timelineFilters(query)
                 // Buckets are listed as dates, but this endpoint documents a full timestamp.
                 parameter("timeBucket", if ('T' in timeBucket) timeBucket else "${timeBucket}T00:00:00.000Z")
@@ -234,7 +267,7 @@ class ImmichApiService(
     companion object {
         const val PEOPLE_PAGE_SIZE = 500
         private const val MAX_PEOPLE_PAGES = 100
-        private val ApiKeyOriginKey = AttributeKey<String>("ImmichApiKeyOrigin")
+        private val AuthOriginKey = AttributeKey<String>("ImmichAuthOrigin")
 
         fun createDefaultClient(okHttpClient: OkHttpClient = OkHttpClient()) = HttpClient(OkHttp) {
             expectSuccess = true
@@ -247,22 +280,22 @@ class ImmichApiService(
                     coerceInputValues = true
                 })
             }
-        }.installApiKeyRedirectGuard()
+        }.installAuthRedirectGuard()
 
         /**
-         * Strips `x-api-key` if a redirect sends a request to a different origin, since Ktor only
-         * strips `Authorization` automatically.
+         * Strips `Authorization` if a redirect sends a request to a different origin, as defense in
+         * depth alongside Ktor's redirect handling.
          */
-        internal fun HttpClient.installApiKeyRedirectGuard(): HttpClient = apply {
+        internal fun HttpClient.installAuthRedirectGuard(): HttpClient = apply {
             sendPipeline.intercept(HttpSendPipeline.State) {
-                if (!context.headers.contains(ApiKeyInterceptor.API_KEY_HEADER)) return@intercept
+                if (!context.headers.contains(HttpHeaders.Authorization)) return@intercept
                 val port = context.url.port.takeIf { it != 0 } ?: context.url.protocol.defaultPort
                 val origin = "${context.url.protocol.name}://${context.url.host.lowercase()}:$port"
-                val original = context.attributes.getOrNull(ApiKeyOriginKey)
+                val original = context.attributes.getOrNull(AuthOriginKey)
                 if (original == null) {
-                    context.attributes.put(ApiKeyOriginKey, origin)
+                    context.attributes.put(AuthOriginKey, origin)
                 } else if (original != origin) {
-                    context.headers.remove(ApiKeyInterceptor.API_KEY_HEADER)
+                    context.headers.remove(HttpHeaders.Authorization)
                 }
             }
         }

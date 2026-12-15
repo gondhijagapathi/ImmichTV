@@ -38,7 +38,7 @@ class FakeImmich(
         id = "user-1",
         name = "User",
         profilePictureUrl = null,
-        credentials = ImmichCredentials("http://immich.local", "key")
+        credentials = ImmichCredentials("http://immich.local", "token")
     )
 
     val requests: MutableList<HttpRequestData> = Collections.synchronizedList(mutableListOf())

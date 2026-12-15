@@ -29,8 +29,8 @@ class PreferenceRepository(
     override val baseUrl: String?
         get() = settings.value?.activeProfile?.credentials?.serverUrl
 
-    override val apiKey: String?
-        get() = settings.value?.activeProfile?.credentials?.apiKey
+    override val accessToken: String?
+        get() = settings.value?.activeProfile?.credentials?.accessToken
 
     suspend fun getAllProfiles(): List<UserProfile> = dataStore.data.first().profiles
 

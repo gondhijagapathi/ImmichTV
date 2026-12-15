@@ -9,7 +9,8 @@ hardware.
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
 
 > ImmichTV is an unofficial, community-made client. It is not affiliated with or endorsed by the
-> Immich project. It only reads from your server: it never uploads, edits or deletes anything.
+> Immich project. Outside of signing in and out, it only reads from your server: it never uploads,
+> edits or deletes anything.
 
 ![The photo timeline on the Home tab](docs/screenshots/timeline.jpg)
 
@@ -24,7 +25,7 @@ hardware.
   </tr>
   <tr>
     <td><img src="docs/screenshots/people.jpg" alt="The People tab"><br><sub>People</sub></td>
-    <td><img src="docs/screenshots/login.jpg" alt="The login screen with a QR code"><br><sub>Log in from your phone with a QR code</sub></td>
+    <td><img src="docs/screenshots/login.jpg" alt="The sign-in screen"><br><sub>Sign in with your Immich account</sub></td>
   </tr>
 </table>
 
@@ -44,8 +45,6 @@ CC0 photos from <a href="https://stocksnap.io">StockSnap</a>.</sub>
 - **Albums** – your own albums and ones shared with you, grouped by year, each opening to its own
   timeline in the order chosen for it in Immich.
 - **People** – everyone you've named in Immich, favorites first, each with a page of their photos.
-- **Log in from your phone** – scan a QR code on the TV and paste your server address and API key
-  on your phone instead of typing them with a remote.
 - **Instant placeholders** – tiles show Immich's ThumbHash blur until the real thumbnail arrives.
 - **Light and dark themes**, or follow the system.
 
@@ -55,7 +54,7 @@ CC0 photos from <a href="https://stocksnap.io">StockSnap</a>.</sub>
 - An **Immich server** the TV can reach. The app targets the Immich v3 API and falls back
   gracefully on older servers where the API differed (video durations, album listing, people
   paging).
-- An **Immich API key** (see below).
+- An **Immich account** with password login enabled on the server.
 
 ## Install
 
@@ -73,7 +72,8 @@ and sideload it onto the TV, in either of these ways:
   adb install ImmichTV-1.0.apk
   ```
 
-To update, install a newer release the same way. You stay logged in.
+To update, install a newer release the same way. You stay logged in (except when upgrading from
+v1.0, which used API keys and will ask you to sign in once with your email and password).
 
 Release APKs are signed with a certificate whose SHA-256 fingerprint is
 `36:1D:B8:DB:9E:61:B3:8E:87:12:9B:52:FA:DF:18:C4:DF:54:B9:80:FB:BD:9E:B0:77:3F:BA:26:8E:B9:C9:C0`.
@@ -82,35 +82,17 @@ To build it yourself instead, see [Development](#development).
 
 ## Logging in
 
-ImmichTV signs in with an API key rather than your password.
-
-1. In the Immich web app, open **Account Settings → API Keys** and create a key. A key with all
-   permissions works, but since the app only reads, you can limit it to the
-   [permissions it needs](#api-key-permissions).
-2. Open ImmichTV. Then either:
-   - **Scan the QR code** with your phone (on the same Wi-Fi or LAN as the TV), enter the server
-     URL and API key on the page that opens, and tap **Login to TV**; or
-   - **Type them on the TV** under Manual Login.
+Open ImmichTV and enter your **Server URL**, **Email**, and **Password** (tip: Android TV's
+Google TV phone remote lets you type from your phone).
 
 The server URL must include the scheme, e.g. `https://photos.example.com` or
 `http://192.168.1.10:2283`.
 
-To sign out, select your profile picture in the top right.
-
-### API key permissions
-
-| Permission | Used for |
-|---|---|
-| `user.read` | Checking the key when you log in, and your name |
-| `userProfileImage.read` | Your profile picture in the top bar |
-| `asset.read` | The timeline: which photos and videos exist, and when they were taken |
-| `asset.view` | Thumbnails, full-screen photos and video playback |
-| `album.read` | The Albums tab and album pages |
-| `person.read` | The People tab, person pages and their face thumbnails |
-| `person.statistics` | The number of photos on a person's page |
-
-If the key is missing one of these, the screen that needs it shows an error, or its pictures don't
-load.
+Your password is sent only once to `POST /api/auth/login` and is never saved on the TV. ImmichTV
+stores only the returned session token. To sign out, select your profile picture in the top right —
+this revokes the session on the server as well as clearing cached photos locally. You can also
+revoke the TV's session at any time from the Immich web app under **Account Settings → Authorized
+Devices**.
 
 ## Remote controls
 
@@ -135,16 +117,15 @@ load.
 
 - The app talks **only to your Immich server**. There are no analytics, ads or third-party
   services.
-- Your server URL and API key are stored encrypted with AES-256-GCM, using a key held in the
+- Your server URL and session token are stored encrypted with AES-256-GCM, using a key held in the
   Android Keystore that can't leave the device. They're excluded from cloud backups and device
-  transfers.
-- Phone login is served by the TV itself on your local network. The page is only reachable under
-  a one-time pairing code embedded in the QR code, which is replaced after a successful login or
-  ten wrong guesses. The page is plain HTTP, so the API key crosses your LAN unencrypted on its
-  way from the phone to the TV; use manual login on networks you don't trust.
+  transfers. Your password is never stored, and signing out revokes the session on the server and
+  clears the local image cache.
+- Because login creates a standard Immich session token rather than a scoped API key, the token has
+  your account's permissions on the server even though ImmichTV itself never performs write calls.
+  Prefer `https://` whenever the server is reached over the internet.
 - Plain `http://` servers are allowed, since many home servers are LAN-only, and certificate
-  authorities you've installed on the TV are trusted, so self-signed setups work. Prefer `https://`
-  whenever the server is reached over the internet.
+  authorities you've installed on the TV are trusted, so self-signed setups work.
 
 ## Development
 
@@ -177,7 +158,8 @@ python3 tools/mock-immich-server/mock_immich_server.py
 ```
 
 Then log in with `http://10.0.2.2:2283` from the Android TV emulator (or
-`http://<your computer's IP>:2283` from a real TV) and the API key `test-api-key`. See its
+`http://<your computer's IP>:2283` from a real TV), email `demo@example.com`, and password
+`password`. See its
 [README](tools/mock-immich-server/README.md) for options such as library size, slow responses and
 emulating older Immich versions.
 
@@ -213,7 +195,7 @@ app/src/main/java/com/jagapathi/immichtv/
 ├── data/         Encrypted settings storage (DataStore + Android Keystore)
 ├── di/           Hilt modules: HTTP clients, image loader, video player
 ├── model/        Immich API response types
-├── network/      Immich API client and the phone-login web server
+├── network/      Immich API client and authentication interceptor
 ├── ui/
 │   ├── auth/       Login screen
 │   ├── main/       Tabs and top navigation bar
@@ -222,7 +204,7 @@ app/src/main/java/com/jagapathi/immichtv/
 │   ├── people/     People tab and person pages
 │   ├── settings/   Settings
 │   └── components/ Shared TV focus and scrolling helpers
-└── util/         ThumbHash decoding, QR codes, network monitoring
+└── util/         ThumbHash decoding and date serializers
 tools/
 ├── mock-immich-server/   Fake Immich server for development and screenshots
 └── app-art/              Generates the launcher icon and TV banner from Immich's logo
@@ -237,8 +219,7 @@ tools/
 [Ktor](https://ktor.io) ·
 [Hilt](https://dagger.dev/hilt/) ·
 [DataStore](https://developer.android.com/topic/libraries/architecture/datastore) ·
-[kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) ·
-[ZXing](https://github.com/zxing/zxing)
+[kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)
 
 ## Contributing
 
