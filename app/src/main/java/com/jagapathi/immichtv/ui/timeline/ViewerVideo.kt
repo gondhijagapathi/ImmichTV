@@ -79,6 +79,15 @@ internal fun VideoSurface(player: Player, placeholder: @Composable () -> Unit) {
 
 @Composable
 private fun VideoError(error: PlaybackException) {
+    MediaErrorCard(
+        title = stringResource(R.string.video_error_title),
+        message = stringResource(videoErrorMessage(error.errorCode)),
+        hint = stringResource(R.string.video_retry_hint)
+    )
+}
+
+@Composable
+internal fun MediaErrorCard(title: String, message: String, hint: String) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -87,19 +96,19 @@ private fun VideoError(error: PlaybackException) {
             .padding(horizontal = 32.dp, vertical = 24.dp)
     ) {
         Text(
-            text = stringResource(R.string.video_error_title),
+            text = title,
             style = MaterialTheme.typography.titleLarge,
             color = Color.White
         )
         Text(
-            text = stringResource(videoErrorMessage(error.errorCode)),
+            text = message,
             style = MaterialTheme.typography.bodyLarge,
             color = Color.White.copy(alpha = 0.8f),
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 8.dp)
         )
         Text(
-            text = stringResource(R.string.video_retry_hint),
+            text = hint,
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.6f),
             modifier = Modifier.padding(top = 16.dp)

@@ -69,17 +69,31 @@ class TimelineViewModel @AssistedInject constructor(
     private val months = MutableStateFlow<Months>(Months.Loading)
     private val refreshRequests = MutableStateFlow(0)
     private val monthLoads = mutableMapOf<Int, Job>()
+    private val failedMonths = mutableSetOf<Int>()
 
-    val state: StateFlow<TimelineUiState> = months
-        .mapLatest { months ->
-            when (months) {
-                Months.Loading -> TimelineUiState.Loading
-                is Months.Error -> TimelineUiState.Error(months.message)
-                is Months.Loaded -> TimelineUiState.Ready(TimelineLayout(months.months, TimelineDefaults.Columns))
+    val state: StateFlow<TimelineUiState> = run {
+        var lastLayout: TimelineLayout? = null
+        months
+            .mapLatest { months ->
+                when (months) {
+                    Months.Loading -> {
+                        lastLayout = null
+                        TimelineUiState.Loading
+                    }
+                    is Months.Error -> {
+                        lastLayout = null
+                        TimelineUiState.Error(months.message)
+                    }
+                    is Months.Loaded -> {
+                        val layout = TimelineLayout(months.months, TimelineDefaults.Columns, previous = lastLayout)
+                        lastLayout = layout
+                        TimelineUiState.Ready(layout)
+                    }
+                }
             }
-        }
-        .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, TimelineUiState.Loading)
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, TimelineUiState.Loading)
+    }
 
     private val _monthError = MutableStateFlow<String?>(null)
 
@@ -93,6 +107,8 @@ class TimelineViewModel @AssistedInject constructor(
                 .collectLatest { profileId ->
                     monthLoads.values.forEach { it.cancel() }
                     monthLoads.clear()
+                    failedMonths.clear()
+                    _monthError.value = null
                     months.value = Months.Loading
                     // Without a profile we're mid-logout and about to leave.
                     if (profileId != null) loadBuckets()
@@ -135,6 +151,15 @@ class TimelineViewModel @AssistedInject constructor(
         }
     }
 
+    /** Retries any months whose last load failed. */
+    fun retryFailedMonths() {
+        val toRetry = failedMonths.toList()
+        if (toRetry.isEmpty()) return
+        failedMonths.clear()
+        _monthError.value = null
+        for (index in toRetry) loadMonths(index..index)
+    }
+
     private suspend fun loadMonth(index: Int, bucket: String) {
         try {
             val dto = apiService.getTimeBucket(bucket, query)
@@ -144,12 +169,14 @@ class TimelineViewModel @AssistedInject constructor(
                 if (current !is Months.Loaded || current.months.getOrNull(index)?.bucket != bucket) return@update current
                 current.copy(months = current.months.toMutableList().also { it[index] = it[index].copy(assets = assets) })
             }
-            _monthError.value = null
+            failedMonths.remove(index)
+            if (failedMonths.isEmpty()) _monthError.value = null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // The month stays unloaded, so it's retried the next time it comes into view.
+            // The month stays unloaded so it can be retried via retryFailedMonths() or when scrolled back into view.
             Log.w(TAG, "Failed to load time bucket $bucket", e)
+            failedMonths.add(index)
             _monthError.value = "Couldn't load some photos. ${e.toUserMessage()}"
         }
     }

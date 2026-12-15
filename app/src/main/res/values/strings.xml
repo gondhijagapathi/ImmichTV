@@ -25,6 +25,8 @@
     <string name="video_error_format">This TV doesn\'t support the video\'s format.</string>
     <string name="video_error_other">Something went wrong while playing it.</string>
     <string name="video_retry_hint">Press OK to try again</string>
+    <string name="photo_error_title">Can\'t load this photo</string>
+    <string name="photo_error_message">Couldn\'t fetch the full photo from your Immich server.</string>
     <string name="viewer_position">%1$s of %2$s</string>
     <string name="back">Back</string>
     <string name="albums_empty">No albums yet. Albums you create in Immich, or that others share with you, will show up here.</string>

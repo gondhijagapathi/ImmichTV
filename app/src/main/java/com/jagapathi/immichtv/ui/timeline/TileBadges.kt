@@ -49,27 +49,33 @@ internal fun rememberTileBadges(): TileBadges {
 
 /** Draws [asset]'s badges, if it has any, over the tile's content. */
 internal fun Modifier.assetBadges(asset: TimelineAsset, badges: TileBadges): Modifier {
-    val duration = asset.duration
-    if (duration == null && !asset.isFavorite) return this
+    val isVideo = !asset.isImage
+    if (!isVideo && !asset.isFavorite) return this
     return drawWithCache {
         val padding = BadgePadding.toPx()
         val iconSize = Size(BadgeIconSize.toPx(), BadgeIconSize.toPx())
-        val durationText = duration?.let { badges.textMeasurer.measure(formatDuration(it), badges.textStyle) }
+        val durationText = if (isVideo) {
+            asset.duration?.let { badges.textMeasurer.measure(formatDuration(it), badges.textStyle) }
+        } else {
+            null
+        }
         onDrawWithContent {
             drawContent()
             // Keeps the white badges readable on bright photos.
             drawRect(BadgeShade)
-            if (durationText != null) {
-                // The length then the play icon, centred on one line in the top right corner.
-                val lineHeight = maxOf(durationText.size.height.toFloat(), iconSize.height)
+            if (isVideo) {
+                // The length (when known) then the play icon, centred on one line in the top right corner.
+                val lineHeight = maxOf(durationText?.size?.height?.toFloat() ?: 0f, iconSize.height)
                 val iconLeft = size.width - padding - iconSize.width
-                drawText(
-                    durationText,
-                    topLeft = Offset(
-                        iconLeft - durationText.size.width,
-                        padding + (lineHeight - durationText.size.height) / 2
+                if (durationText != null) {
+                    drawText(
+                        durationText,
+                        topLeft = Offset(
+                            iconLeft - durationText.size.width,
+                            padding + (lineHeight - durationText.size.height) / 2
+                        )
                     )
-                )
+                }
                 drawIcon(badges.play, Offset(iconLeft, padding + (lineHeight - iconSize.height) / 2), iconSize)
             }
             if (asset.isFavorite) {

@@ -36,26 +36,28 @@ internal fun VideoSurfaceView(player: Player, modifier: Modifier = Modifier) {
 
 private class VideoSurfaceFrame(context: Context) : FrameLayout(context) {
     private var surfaceSyncGroup: SurfaceSyncGroup? = null
+    private val syncResizeRunnable = Runnable {
+        if (Build.VERSION.SDK_INT == 34) syncResizeWithNextDraw()
+    }
 
     private val surfaceView = object : SurfaceView(context) {
         override fun dispatchDraw(canvas: Canvas) {
             super.dispatchDraw(canvas)
-            if (Build.VERSION.SDK_INT == 34) {
-                surfaceSyncGroup?.markSyncReady()
-                surfaceSyncGroup = null
-            }
+            finishSync()
         }
     }.also(::addView)
 
     private val listener = object : Player.Listener {
         override fun onSurfaceSizeChanged(width: Int, height: Int) {
-            if (Build.VERSION.SDK_INT == 34) post(::syncResizeWithNextDraw)
+            if (Build.VERSION.SDK_INT == 34) post(syncResizeRunnable)
         }
     }
 
     var player: Player? = null
         set(value) {
             if (value === field) return
+            removeCallbacks(syncResizeRunnable)
+            finishSync()
             field?.run {
                 removeListener(listener)
                 clearVideoSurfaceView(surfaceView)
@@ -67,8 +69,21 @@ private class VideoSurfaceFrame(context: Context) : FrameLayout(context) {
             field = value
         }
 
+    override fun onDetachedFromWindow() {
+        removeCallbacks(syncResizeRunnable)
+        finishSync()
+        super.onDetachedFromWindow()
+    }
+
     /** Keeps the hole out of the window's transparent region. See [VideoSurfaceView]. */
     override fun requestTransparentRegion(child: View?) = Unit
+
+    private fun finishSync() {
+        if (Build.VERSION.SDK_INT == 34) {
+            surfaceSyncGroup?.markSyncReady()
+            surfaceSyncGroup = null
+        }
+    }
 
     /**
      * On Android 14 a resized SurfaceView can show a frame at the wrong size
@@ -77,7 +92,9 @@ private class VideoSurfaceFrame(context: Context) : FrameLayout(context) {
      */
     @RequiresApi(34)
     private fun syncResizeWithNextDraw() {
+        if (!isAttachedToWindow) return
         val rootSurfaceControl = surfaceView.rootSurfaceControl ?: return
+        finishSync()
         surfaceSyncGroup = SurfaceSyncGroup("ImmichTV-video-resize").apply { add(rootSurfaceControl) {} }
         surfaceView.invalidate()
         rootSurfaceControl.applyTransactionOnDraw(SurfaceControl.Transaction())

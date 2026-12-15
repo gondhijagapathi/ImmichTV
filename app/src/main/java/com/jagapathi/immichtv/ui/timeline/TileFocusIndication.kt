@@ -7,6 +7,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusEventModifierNode
 import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -20,8 +22,10 @@ import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.invalidatePlacement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -48,6 +52,11 @@ private data class FocusGrowthElement(val focusedGrowth: Dp) : ModifierNodeEleme
 
     override fun update(node: FocusGrowthNode) {
         node.focusedGrowth = focusedGrowth
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "focusGrowth"
+        properties["focusedGrowth"] = focusedGrowth
     }
 }
 
@@ -106,14 +115,30 @@ private data class FocusBorderElement(val border: BorderStroke, val shape: Shape
     override fun create() = FocusBorderNode(border, shape)
 
     override fun update(node: FocusBorderNode) {
+        if (node.shape != shape) {
+            node.shape = shape
+            node.invalidateOutline()
+        }
         node.border = border
-        node.shape = shape
         if (node.isAttached) node.invalidateDraw()
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "focusBorder"
+        properties["border"] = border
+        properties["shape"] = shape
     }
 }
 
 private class FocusBorderNode(var border: BorderStroke, var shape: Shape) : Modifier.Node(), FocusEventModifierNode, DrawModifierNode {
     private var isFocused = false
+    private var cachedOutline: Outline? = null
+    private var cachedSize = Size.Unspecified
+    private var cachedLayoutDirection: LayoutDirection? = null
+
+    fun invalidateOutline() {
+        cachedOutline = null
+    }
 
     override fun onFocusEvent(focusState: FocusState) {
         if (focusState.isFocused == isFocused) return
@@ -124,12 +149,19 @@ private class FocusBorderNode(var border: BorderStroke, var shape: Shape) : Modi
     override fun ContentDrawScope.draw() {
         drawContent()
         if (isFocused) {
-            drawOutline(shape.createOutline(size, layoutDirection, this), border.brush, style = Stroke(border.width.toPx()))
+            val outline = cachedOutline?.takeIf { cachedSize == size && cachedLayoutDirection == layoutDirection }
+                ?: shape.createOutline(size, layoutDirection, this).also {
+                    cachedOutline = it
+                    cachedSize = size
+                    cachedLayoutDirection = layoutDirection
+                }
+            drawOutline(outline, border.brush, style = Stroke(border.width.toPx()))
         }
     }
 
     override fun onReset() {
         isFocused = false
+        cachedOutline = null
     }
 }
 
