@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 
@@ -58,6 +60,9 @@ class AlbumsViewModelTest {
 
         assertEquals(listOf(2024, 2023, null), groups.map { it.year })
         assertEquals(listOf("mine", "shared", "empty"), groups.flatMap { group -> group.albums.map { it.id } })
+        val mine = groups[0].albums.single()
+        assertFalse(mine.isShared)
+        assertNull(mine.sharedBy)
         val shared = groups[1].albums.single()
         assertEquals("Name of asha", shared.sharedBy)
         assertEquals("http://immich.local/api/assets/cover-shared/thumbnail?size=thumbnail", shared.coverUrl)

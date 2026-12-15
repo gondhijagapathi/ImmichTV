@@ -433,4 +433,31 @@ class ImmichApiServiceTest {
         }.exceptionOrNull()
         assertTrue(dateError is SerializationException)
     }
+
+    @Test
+    fun `downloadProfileImage refuses cross-origin URLs and oversized responses`() = runBlocking {
+        var called = false
+        val client = jsonClient {
+            called = true
+            respond(byteArrayOf(1, 2, 3, 4), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
+        }
+        val service = ImmichApiService(client, mockConfig)
+
+        assertEquals(
+            null,
+            service.downloadProfileImage("https://evil.example.com/api/users/u1/profile-image", "https://photos.example.com", "tok")
+        )
+        assertEquals(false, called)
+
+        assertEquals(
+            null,
+            service.downloadProfileImage("https://photos.example.com/api/users/u1/profile-image", "https://photos.example.com", "tok", maxBytes = 3)
+        )
+        assertEquals(true, called)
+
+        assertEquals(
+            listOf<Byte>(1, 2, 3, 4),
+            service.downloadProfileImage("https://photos.example.com/api/users/u1/profile-image", "https://photos.example.com", "tok", maxBytes = 4)?.toList()
+        )
+    }
 }

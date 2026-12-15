@@ -46,6 +46,9 @@ CC0 photos from <a href="https://stocksnap.io">StockSnap</a>.</sub>
   timeline in the order chosen for it in Immich.
 - **People** – everyone you've named in Immich, favorites first, each with a page of their photos.
 - **Instant placeholders** – tiles show Immich's ThumbHash blur until the real thumbnail arrives.
+- **Multiple profiles** – sign in with more than one Immich account (on the same server or
+  different servers), pick a profile on launch, and optionally protect any profile with a local
+  4-digit PIN.
 - **Light and dark themes**, or follow the system.
 
 ## Requirements
@@ -89,10 +92,14 @@ The server URL must include the scheme, e.g. `https://photos.example.com` or
 `http://192.168.1.10:2283`.
 
 Your password is sent only once to `POST /api/auth/login` and is never saved on the TV. ImmichTV
-stores only the returned session token. To sign out, select your profile picture in the top right —
-this revokes the session on the server as well as clearing cached photos locally. You can also
-revoke the TV's session at any time from the Immich web app under **Account Settings → Authorized
-Devices**.
+stores only the returned session token. To add or switch profiles, or to sign out, select your
+profile picture in the top right. Signing out revokes only that profile's session on the server and
+clears cached photos locally; when other profiles remain, ImmichTV returns to the profile picker.
+When two or more profiles are signed in (or a single profile has a PIN), the profile picker opens on
+launch. You can set, change, or remove a local 4-digit PIN from **Settings → Profile** or from
+**Manage profiles** on the picker (and reset a forgotten PIN by signing in again with your Immich
+email and password). You can also revoke the TV's session at any time from the Immich web app under
+**Account Settings → Authorized Devices**.
 
 ## Remote controls
 
@@ -117,10 +124,12 @@ Devices**.
 
 - The app talks **only to your Immich server**. There are no analytics, ads or third-party
   services.
-- Your server URL and session token are stored encrypted with AES-256-GCM, using a key held in the
-  Android Keystore that can't leave the device. They're excluded from cloud backups and device
-  transfers. Your password is never stored, and signing out revokes the session on the server and
-  clears the local image cache.
+- Your server URLs, session tokens, and optional profile PIN hashes (salted PBKDF2-HMAC-SHA256) are
+  stored encrypted with AES-256-GCM, using a key held in the Android Keystore that can't leave the
+  device. Signed-in profile avatars are cached in app-private storage so the picker can display them
+  before a profile is unlocked. Both are excluded from cloud backups and device transfers. Your
+  password is never stored; switching profiles or signing out clears the local photo cache, and
+  signing out revokes the session on the server and deletes that profile's cached avatar.
 - Because login creates a standard Immich session token rather than a scoped API key, the token has
   your account's permissions on the server even though ImmichTV itself never performs write calls.
   Prefer `https://` whenever the server is reached over the internet.
@@ -199,6 +208,7 @@ app/src/main/java/com/jagapathi/immichtv/
 ├── ui/
 │   ├── auth/       Login screen
 │   ├── main/       Tabs and top navigation bar
+│   ├── profiles/   Profile picker and management screen
 │   ├── timeline/   Photo grid, scrubber, full-screen viewer, video controls
 │   ├── albums/     Albums tab and album pages
 │   ├── people/     People tab and person pages

@@ -52,11 +52,14 @@ class AlbumViewModel @AssistedInject constructor(
     init {
         viewModelScope.launch {
             // collectLatest cancels an in-flight load when the profile changes or a retry starts.
-            combine(repository.activeProfile.map { it?.id }.distinctUntilChanged(), refreshRequests) { id, _ -> id }
-                .collectLatest { userId ->
+            combine(
+                repository.activeProfile.map { it?.let { p -> p.id to p.immichUserId } }.distinctUntilChanged(),
+                refreshRequests
+            ) { ids, _ -> ids }
+                .collectLatest { ids ->
                     _state.value = AlbumUiState.Loading
                     // Without a profile we're mid-logout and about to leave.
-                    if (userId != null) _state.value = loadAlbum(userId)
+                    if (ids != null) _state.value = loadAlbum(ids.second)
                 }
         }
     }

@@ -1,5 +1,6 @@
 package com.jagapathi.immichtv.network
 
+import com.jagapathi.immichtv.model.ImmichCredentials
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -61,6 +62,34 @@ class AuthInterceptorTest {
         config.baseUrl = null
         config.accessToken = null
         assertNull(sentAuthHeader("https://photos.example.com/api/people/p1/thumbnail"))
+    }
+
+    @Test
+    fun `uses atomic credentials snapshot so mismatched baseUrl and token are not mixed`() {
+        val snapshotConfig = object : ImmichApiConfig {
+            override val baseUrl = "https://other.example.com"
+            override val accessToken = "wrong"
+            override val credentials = ImmichCredentials("https://photos.example.com", "right")
+        }
+        var sent: Request? = null
+        val client = OkHttpClient.Builder()
+            .addInterceptor(AuthInterceptor(snapshotConfig))
+            .addInterceptor { chain ->
+                sent = chain.request()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("".toResponseBody())
+                    .build()
+            }
+            .build()
+        client.newCall(Request.Builder().url("https://photos.example.com/api/assets/1").build()).execute().close()
+        assertEquals("Bearer right", sent!!.header(AuthInterceptor.AUTHORIZATION_HEADER))
+
+        client.newCall(Request.Builder().url("https://other.example.com/api/assets/1").build()).execute().close()
+        assertNull(sent.header(AuthInterceptor.AUTHORIZATION_HEADER))
     }
 
     @Test

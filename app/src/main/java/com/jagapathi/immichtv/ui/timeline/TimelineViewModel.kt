@@ -39,7 +39,7 @@ import java.time.format.DateTimeParseException
 sealed interface TimelineUiState {
     data object Loading : TimelineUiState
     data class Error(val message: String) : TimelineUiState
-    data class Ready(val layout: TimelineLayout) : TimelineUiState
+    data class Ready(val layout: TimelineLayout, val loadId: Int = 0) : TimelineUiState
 }
 
 /**
@@ -63,31 +63,37 @@ class TimelineViewModel @AssistedInject constructor(
     private sealed interface Months {
         data object Loading : Months
         data class Error(val message: String) : Months
-        data class Loaded(val serverUrl: String, val months: List<TimelineMonth>) : Months
+        data class Loaded(val loadId: Int, val serverUrl: String, val months: List<TimelineMonth>) : Months
     }
 
     private val months = MutableStateFlow<Months>(Months.Loading)
     private val refreshRequests = MutableStateFlow(0)
     private val monthLoads = mutableMapOf<Int, Job>()
     private val failedMonths = mutableSetOf<Int>()
+    private var nextLoadId = 0
 
     val state: StateFlow<TimelineUiState> = run {
         var lastLayout: TimelineLayout? = null
+        var lastLoadId: Int? = null
         months
             .mapLatest { months ->
                 when (months) {
                     Months.Loading -> {
                         lastLayout = null
+                        lastLoadId = null
                         TimelineUiState.Loading
                     }
                     is Months.Error -> {
                         lastLayout = null
+                        lastLoadId = null
                         TimelineUiState.Error(months.message)
                     }
                     is Months.Loaded -> {
-                        val layout = TimelineLayout(months.months, TimelineDefaults.Columns, previous = lastLayout)
+                        val previous = if (months.loadId == lastLoadId) lastLayout else null
+                        val layout = TimelineLayout(months.months, TimelineDefaults.Columns, previous = previous)
                         lastLayout = layout
-                        TimelineUiState.Ready(layout)
+                        lastLoadId = months.loadId
+                        TimelineUiState.Ready(layout, months.loadId)
                     }
                 }
             }
@@ -120,7 +126,7 @@ class TimelineViewModel @AssistedInject constructor(
         months.value = try {
             val serverUrl = apiService.baseUrl ?: throw IllegalStateException("Server URL not configured")
             val buckets = apiService.getTimeBuckets(query)
-            Months.Loaded(serverUrl, buckets.mapNotNull { it.toTimelineMonth() })
+            Months.Loaded(++nextLoadId, serverUrl, buckets.mapNotNull { it.toTimelineMonth() })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

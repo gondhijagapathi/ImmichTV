@@ -1,37 +1,72 @@
 package com.jagapathi.immichtv.ui.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.*
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.*
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Icon
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.AppTheme
+import com.jagapathi.immichtv.model.UserProfile
+import com.jagapathi.immichtv.ui.components.PinEntryDialog
+import com.jagapathi.immichtv.ui.components.ProfileAvatar
+import com.jagapathi.immichtv.ui.components.SetPinDialog
+import com.jagapathi.immichtv.ui.components.lockoutSeconds
+import com.jagapathi.immichtv.ui.components.toMessage
+import java.io.File
 
-sealed class SettingsCategory(
-    @StringRes val titleRes: Int,
-    @DrawableRes val iconRes: Int
+enum class SettingsCategory(
+    @param:StringRes val titleRes: Int,
+    @param:DrawableRes val iconRes: Int
 ) {
-    data object Appearance : SettingsCategory(R.string.settings_appearance, R.drawable.ic_brush)
+    Appearance(R.string.settings_appearance, R.drawable.ic_brush),
+    Profile(R.string.settings_profile, R.drawable.ic_account_circle)
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
+    onForgotPin: (UserProfile) -> Unit,
     onBackClick: () -> Unit
 ) {
-    var selectedCategory by remember { mutableStateOf<SettingsCategory>(SettingsCategory.Appearance) }
+    var selectedCategory by remember { mutableStateOf(SettingsCategory.Appearance) }
     val currentTheme by viewModel.currentTheme.collectAsStateWithLifecycle()
+    val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
+    val avatarVersions by viewModel.avatarVersions.collectAsStateWithLifecycle()
+    val pinDialog by viewModel.pinDialog.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val pinStatusRes by viewModel.pinStatusRes.collectAsStateWithLifecycle()
     val firstCategoryFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) { firstCategoryFocusRequester.requestFocus() }
@@ -54,12 +89,21 @@ fun SettingsScreen(
                 modifier = Modifier.padding(bottom = 32.dp)
             )
 
-            CategoryItem(
-                category = SettingsCategory.Appearance,
-                isSelected = selectedCategory == SettingsCategory.Appearance,
-                onSelected = { selectedCategory = SettingsCategory.Appearance },
-                modifier = Modifier.focusRequester(firstCategoryFocusRequester)
-            )
+            SettingsCategory.entries.forEach { category ->
+                CategoryItem(
+                    category = category,
+                    isSelected = selectedCategory == category,
+                    onSelected = {
+                        selectedCategory = category
+                        viewModel.clearPinStatus()
+                    },
+                    modifier = if (category == SettingsCategory.Appearance) {
+                        Modifier.focusRequester(firstCategoryFocusRequester)
+                    } else {
+                        Modifier
+                    }
+                )
+            }
         }
 
         Spacer(modifier = Modifier.width(48.dp))
@@ -71,14 +115,55 @@ fun SettingsScreen(
                 .fillMaxHeight()
         ) {
             when (selectedCategory) {
-                is SettingsCategory.Appearance -> {
+                SettingsCategory.Appearance -> {
                     AppearanceSettings(
                         currentTheme = currentTheme,
                         onThemeSelected = { viewModel.setTheme(it) }
                     )
                 }
+                SettingsCategory.Profile -> {
+                    val profile = activeProfile
+                    if (profile != null) {
+                        val version = avatarVersions[profile.id] ?: 0L
+                        val avatarFile = remember(profile.id, version) { viewModel.avatarFile(profile.id) }
+                        ProfileSettings(
+                            profile = profile,
+                            avatarFile = avatarFile,
+                            avatarVersion = version,
+                            statusRes = pinStatusRes,
+                            onSetPin = viewModel::onSetPinClick,
+                            onChangePin = viewModel::onChangePinClick,
+                            onRemovePin = viewModel::onRemovePinClick
+                        )
+                    }
+                }
             }
         }
+    }
+
+    when (val dialog = pinDialog) {
+        is SettingsPinDialog.VerifyCurrent -> PinEntryDialog(
+            title = stringResource(R.string.pin_enter_current_title),
+            subtitle = dialog.profile.name,
+            errorMessage = dialog.error.toMessage(),
+            errorVersion = dialog.error?.version ?: 0,
+            isBusy = isBusy,
+            lockoutSeconds = dialog.error.lockoutSeconds(),
+            onLockoutExpired = viewModel::onLockoutExpired,
+            onForgotPin = {
+                viewModel.dismissPinDialog()
+                onForgotPin(dialog.profile)
+            },
+            onDismiss = viewModel::dismissPinDialog,
+            onPinComplete = viewModel::onCurrentPinSubmitted
+        )
+        is SettingsPinDialog.SetNew -> SetPinDialog(
+            profileName = dialog.profile.name,
+            isBusy = isBusy,
+            onDismiss = viewModel::dismissPinDialog,
+            onPinConfirmed = viewModel::onNewPinConfirmed
+        )
+        null -> Unit
     }
 }
 
@@ -157,6 +242,145 @@ private fun AppearanceSettings(
                 theme = theme,
                 isSelected = currentTheme == theme,
                 onClick = { onThemeSelected(theme) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileSettings(
+    profile: UserProfile,
+    avatarFile: File?,
+    avatarVersion: Long,
+    @StringRes statusRes: Int?,
+    onSetPin: () -> Unit,
+    onChangePin: () -> Unit,
+    onRemovePin: () -> Unit
+) {
+    Column {
+        Text(
+            text = stringResource(R.string.settings_profile),
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.padding(bottom = 24.dp)
+        )
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ProfileAvatar(
+                profileId = profile.id,
+                name = profile.name,
+                avatarFile = avatarFile,
+                avatarVersion = avatarVersion,
+                fallbackUrl = profile.profilePictureUrl,
+                initialsStyle = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.size(56.dp)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column {
+                Text(
+                    text = profile.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val details = listOfNotNull(
+                    profile.email?.takeIf { !it.equals(profile.name, ignoreCase = true) },
+                    profile.credentials.serverUrl
+                ).joinToString(" · ")
+                if (details.isNotEmpty()) {
+                    Text(
+                        text = details,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        Text(
+            text = stringResource(R.string.settings_profile_lock),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 6.dp)
+        )
+        Text(
+            text = stringResource(
+                if (profile.hasPin) R.string.settings_pin_on_description else R.string.settings_pin_off_description
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 12.dp)
+        )
+
+        if (profile.hasPin) {
+            SettingsActionOption(
+                label = stringResource(R.string.pin_change),
+                iconRes = R.drawable.ic_lock,
+                onClick = onChangePin
+            )
+            SettingsActionOption(
+                label = stringResource(R.string.pin_remove),
+                iconRes = R.drawable.ic_lock,
+                onClick = onRemovePin
+            )
+        } else {
+            SettingsActionOption(
+                label = stringResource(R.string.pin_set),
+                iconRes = R.drawable.ic_lock,
+                onClick = onSetPin
+            )
+        }
+
+        if (statusRes != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(statusRes),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun SettingsActionOption(
+    label: String,
+    @DrawableRes iconRes: Int,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            focusedContainerColor = MaterialTheme.colorScheme.onSurface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface
+        ),
+        shape = ClickableSurfaceDefaults.shape(MaterialTheme.shapes.small),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(16.dp)
+                .fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge
             )
         }
     }

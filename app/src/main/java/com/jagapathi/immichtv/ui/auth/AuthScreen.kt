@@ -57,25 +57,31 @@ import com.jagapathi.immichtv.R
 @Composable
 fun AuthScreen(
     viewModel: AuthViewModel,
-    onLoginSuccess: () -> Unit
+    onLoginSuccess: (profileId: String) -> Unit
 ) {
     val serverUrl by viewModel.serverUrl.collectAsStateWithLifecycle()
     val email by viewModel.email.collectAsStateWithLifecycle()
     val password by viewModel.password.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
-    val loginSuccess by viewModel.loginSuccessEvent.collectAsStateWithLifecycle()
+    val loginSuccessProfileId by viewModel.loginSuccessProfileId.collectAsStateWithLifecycle()
     val serverUrlFocusRequester = remember { FocusRequester() }
+    val emailFocusRequester = remember { FocusRequester() }
+    val passwordFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
-        serverUrlFocusRequester.requestFocus()
+        val target = when {
+            serverUrl.isBlank() -> serverUrlFocusRequester
+            email.isBlank() -> emailFocusRequester
+            else -> passwordFocusRequester
+        }
+        target.requestFocus()
     }
 
-    LaunchedEffect(loginSuccess) {
-        if (loginSuccess) {
-            viewModel.resetLoginSuccessEvent()
-            onLoginSuccess()
-        }
+    LaunchedEffect(loginSuccessProfileId) {
+        val profileId = loginSuccessProfileId ?: return@LaunchedEffect
+        viewModel.resetLoginSuccessEvent()
+        onLoginSuccess(profileId)
     }
 
     Box(
@@ -104,8 +110,14 @@ fun AuthScreen(
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
+            val subtitle = when {
+                !viewModel.resetPinForName.isNullOrBlank() ->
+                    stringResource(R.string.auth_subtitle_reset_pin, viewModel.resetPinForName)
+                viewModel.isAddingProfile -> stringResource(R.string.auth_subtitle_add)
+                else -> stringResource(R.string.auth_subtitle)
+            }
             Text(
-                text = stringResource(R.string.auth_subtitle),
+                text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -139,7 +151,8 @@ fun AuthScreen(
                     autoCorrectEnabled = false,
                     keyboardType = KeyboardType.Email,
                     imeAction = ImeAction.Next
-                )
+                ),
+                modifier = Modifier.focusRequester(emailFocusRequester)
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -155,7 +168,8 @@ fun AuthScreen(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done
                 ),
-                hideKeyboardOnDone = true
+                hideKeyboardOnDone = true,
+                modifier = Modifier.focusRequester(passwordFocusRequester)
             )
 
             Spacer(modifier = Modifier.height(20.dp))

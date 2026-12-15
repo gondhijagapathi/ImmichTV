@@ -6,22 +6,30 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.*
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.*
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Surface
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.ui.albums.AlbumsScreen
+import com.jagapathi.immichtv.ui.components.ConfirmDialog
 import com.jagapathi.immichtv.ui.main.components.MainNavItem
 import com.jagapathi.immichtv.ui.main.components.TopNavigationBar
 import com.jagapathi.immichtv.ui.people.PeopleScreen
@@ -32,11 +40,15 @@ import com.jagapathi.immichtv.ui.timeline.PhotoTimeline
 fun MainScreen(
     viewModel: MainViewModel,
     onNavigateToSettings: () -> Unit,
+    onSwitchProfile: () -> Unit,
+    onAddProfile: (prefillServerUrl: String?) -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenPerson: (personId: String) -> Unit,
-    onLogoutSuccess: () -> Unit
+    onLogoutSuccess: (hasRemainingProfiles: Boolean) -> Unit
 ) {
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
+    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
+    val avatarVersions by viewModel.avatarVersions.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableStateOf(MainNavItem.Home) }
     val tabFocusRequesters = remember { MainNavItem.entries.associateWith { FocusRequester() } }
     var showLogoutDialog by remember { mutableStateOf(false) }
@@ -47,13 +59,12 @@ fun MainScreen(
     var openedItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var itemToRefocus by remember { mutableStateOf(openedItemId) }
 
-    val logoutSuccess by viewModel.logoutSuccessEvent.collectAsStateWithLifecycle()
+    val logoutEvent by viewModel.logoutEvent.collectAsStateWithLifecycle()
 
-    LaunchedEffect(logoutSuccess) {
-        if (logoutSuccess) {
-            viewModel.resetLogoutSuccessEvent()
-            onLogoutSuccess()
-        }
+    LaunchedEffect(logoutEvent) {
+        val current = logoutEvent ?: return@LaunchedEffect
+        viewModel.resetLogoutEvent()
+        onLogoutSuccess(current.hasRemainingProfiles)
     }
 
     // Back on another tab goes to Home first, as on other TV apps, so only Back on Home leaves the app.
@@ -64,6 +75,11 @@ fun MainScreen(
         tabFocusRequesters.getValue(MainNavItem.Home).requestFocus()
     }
 
+    val avatarVersion = activeProfile?.id?.let { avatarVersions[it] } ?: 0L
+    val avatarFile = remember(activeProfile?.id, avatarVersion) {
+        activeProfile?.id?.let { viewModel.avatarFile(it) }
+    }
+
     Surface(modifier = Modifier.fillMaxSize()) {
         Column {
             Box(Modifier.focusGroup().focusRestorer()) {
@@ -71,8 +87,16 @@ fun MainScreen(
                     selectedItem = selectedTab,
                     onItemSelected = { selectedTab = it },
                     onSettingsClick = onNavigateToSettings,
-                    onProfileClick = { showLogoutDialog = true },
+                    onSwitchProfileClick = onSwitchProfile,
+                    onAddProfileClick = { onAddProfile(activeProfile?.credentials?.serverUrl) },
+                    onSignOutClick = { showLogoutDialog = true },
+                    showSwitchProfile = profiles.size > 1,
                     tabFocusRequesters = tabFocusRequesters,
+                    profileId = activeProfile?.id,
+                    profileName = activeProfile?.name,
+                    profileEmail = activeProfile?.email,
+                    profileAvatarFile = avatarFile,
+                    profileAvatarVersion = avatarVersion,
                     profilePictureUrl = activeProfile?.profilePictureUrl
                 )
             }
@@ -116,8 +140,13 @@ fun MainScreen(
     }
 
     if (showLogoutDialog) {
-        LogoutDialog(
-            profileName = activeProfile?.name,
+        val message = activeProfile?.name?.takeIf { it.isNotBlank() }
+            ?.let { stringResource(R.string.sign_out_confirm, it) }
+            ?: stringResource(R.string.sign_out_confirm_generic)
+        ConfirmDialog(
+            title = stringResource(R.string.sign_out),
+            message = message,
+            confirmLabel = stringResource(R.string.sign_out),
             onDismiss = { showLogoutDialog = false },
             onConfirm = {
                 showLogoutDialog = false
@@ -148,67 +177,5 @@ private fun TabContent(
             focusPersonId = itemToFocus,
             onPersonFocused = onItemFocused
         )
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun LogoutDialog(
-    profileName: String?,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    val focusRequester = remember { FocusRequester() }
-
-    // A real Dialog gets its own window, so D-pad focus can't wander to the screen behind it.
-    Dialog(onDismissRequest = onDismiss) {
-        LaunchedEffect(Unit) {
-            focusRequester.requestFocus()
-        }
-
-        Surface(
-            modifier = Modifier
-                .width(440.dp)
-                .wrapContentHeight(),
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = SurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            )
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.Start
-            ) {
-                Text(
-                    text = stringResource(R.string.sign_out),
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = profileName?.takeIf { it.isNotBlank() }
-                        ?.let { stringResource(R.string.sign_out_confirm, it) }
-                        ?: stringResource(R.string.sign_out_confirm_generic),
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Spacer(modifier = Modifier.height(24.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.focusRequester(focusRequester)
-                    ) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Button(onClick = onConfirm) {
-                        Text(stringResource(R.string.sign_out))
-                    }
-                }
-            }
-        }
     }
 }

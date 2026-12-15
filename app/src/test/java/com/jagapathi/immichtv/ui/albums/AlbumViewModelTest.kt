@@ -56,6 +56,7 @@ class AlbumViewModelTest {
 
         assertEquals("/api/albums/album-1", immich.requests.single().url.encodedPath)
         assertEquals("Tokyo", album.name)
+        assertFalse(album.isShared)
         assertEquals(TimelineQuery(albumId = "album-1", order = "asc"), album.timeline)
     }
 

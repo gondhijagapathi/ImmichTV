@@ -3,12 +3,14 @@ package com.jagapathi.immichtv.ui.auth
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.jagapathi.immichtv.data.PreferenceRepository
-import com.jagapathi.immichtv.model.ImmichCredentials
-import com.jagapathi.immichtv.model.UserProfile
-import com.jagapathi.immichtv.network.ImmichApiService
+import com.jagapathi.immichtv.data.ProfileSessionManager
+import com.jagapathi.immichtv.data.WrongResetAccountException
 import com.jagapathi.immichtv.network.normalizeServerUrl
 import com.jagapathi.immichtv.network.toUserMessage
+import com.jagapathi.immichtv.ui.navigation.Auth
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.statement.bodyAsText
@@ -17,17 +19,26 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
-@HiltViewModel
-class AuthViewModel @Inject constructor(
-    private val repository: PreferenceRepository,
-    private val apiService: ImmichApiService
+@HiltViewModel(assistedFactory = AuthViewModel.Factory::class)
+class AuthViewModel @AssistedInject constructor(
+    @Assisted route: Auth,
+    private val sessionManager: ProfileSessionManager
 ) : ViewModel() {
-    private val _serverUrl = MutableStateFlow("")
+
+    @AssistedFactory
+    interface Factory {
+        fun create(route: Auth): AuthViewModel
+    }
+
+    val isAddingProfile: Boolean = sessionManager.profiles.value.isNotEmpty()
+    val resetPinProfileId: String? = route.resetPinProfileId
+    val resetPinForName: String? = route.resetPinForName
+
+    private val _serverUrl = MutableStateFlow(route.prefillServerUrl.orEmpty())
     val serverUrl = _serverUrl.asStateFlow()
 
-    private val _email = MutableStateFlow("")
+    private val _email = MutableStateFlow(route.prefillEmail.orEmpty())
     val email = _email.asStateFlow()
 
     private val _password = MutableStateFlow("")
@@ -39,11 +50,12 @@ class AuthViewModel @Inject constructor(
     private val _isLoading = MutableStateFlow(false)
     val isLoading = _isLoading.asStateFlow()
 
-    private val _loginSuccessEvent = MutableStateFlow(false)
-    val loginSuccessEvent = _loginSuccessEvent.asStateFlow()
+    /** The saved profile's ID once sign-in succeeds. */
+    private val _loginSuccessProfileId = MutableStateFlow<String?>(null)
+    val loginSuccessProfileId = _loginSuccessProfileId.asStateFlow()
 
     fun resetLoginSuccessEvent() {
-        _loginSuccessEvent.value = false
+        _loginSuccessProfileId.value = null
     }
 
     fun onServerUrlChange(url: String) {
@@ -77,20 +89,18 @@ class AuthViewModel @Inject constructor(
             if (!_isLoading.compareAndSet(expect = false, update = true)) return@launch
             _errorMessage.value = null
             try {
-                val session = apiService.login(serverUrl, email, password)
-                val user = apiService.getUserMe(serverUrl, session.accessToken)
-                val profile = UserProfile(
-                    id = user.id,
-                    name = user.name?.ifBlank { null } ?: user.email?.ifBlank { null } ?: "Immich User",
-                    profilePictureUrl = user.profileImagePath?.takeIf { it.isNotBlank() }
-                        ?.let { apiService.getProfileImageUrl(user.id, serverUrl, user.profileChangedAt) },
-                    credentials = ImmichCredentials(serverUrl, session.accessToken)
+                val saved = sessionManager.signIn(
+                    serverUrl = serverUrl,
+                    email = email,
+                    password = password,
+                    resetPinProfileId = resetPinProfileId
                 )
-                repository.saveProfile(profile, setActive = true)
                 _password.value = ""
-                _loginSuccessEvent.value = true
+                _loginSuccessProfileId.value = saved.id
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: WrongResetAccountException) {
+                showError("Sign in with ${e.expectedName}'s account to reset the PIN.")
             } catch (e: Exception) {
                 Log.w(TAG, "Login failed", e)
                 showError(loginErrorMessage(e))
