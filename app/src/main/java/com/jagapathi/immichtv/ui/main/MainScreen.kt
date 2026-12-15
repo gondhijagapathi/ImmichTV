@@ -14,9 +14,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.ui.albums.AlbumsScreen
 import com.jagapathi.immichtv.ui.main.components.MainNavItem
@@ -33,7 +36,7 @@ fun MainScreen(
     onOpenPerson: (personId: String) -> Unit,
     onLogoutSuccess: () -> Unit
 ) {
-    val activeProfile by viewModel.activeProfile.collectAsState()
+    val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableStateOf(MainNavItem.Home) }
     val tabFocusRequesters = remember { MainNavItem.entries.associateWith { FocusRequester() } }
     var showLogoutDialog by remember { mutableStateOf(false) }
@@ -44,7 +47,7 @@ fun MainScreen(
     var openedItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var itemToRefocus by remember { mutableStateOf(openedItemId) }
 
-    val logoutSuccess by viewModel.logoutSuccessEvent.collectAsState()
+    val logoutSuccess by viewModel.logoutSuccessEvent.collectAsStateWithLifecycle()
 
     LaunchedEffect(logoutSuccess) {
         if (logoutSuccess) {
@@ -178,12 +181,14 @@ private fun LogoutDialog(
                 horizontalAlignment = Alignment.Start
             ) {
                 Text(
-                    text = "Logout",
+                    text = stringResource(R.string.sign_out),
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "Are you sure you want to logout of $profileName?",
+                    text = profileName?.takeIf { it.isNotBlank() }
+                        ?.let { stringResource(R.string.sign_out_confirm, it) }
+                        ?: stringResource(R.string.sign_out_confirm_generic),
                     style = MaterialTheme.typography.bodyLarge
                 )
                 Spacer(modifier = Modifier.height(24.dp))
@@ -196,11 +201,11 @@ private fun LogoutDialog(
                         onClick = onDismiss,
                         modifier = Modifier.focusRequester(focusRequester)
                     ) {
-                        Text("Cancel")
+                        Text(stringResource(R.string.cancel))
                     }
                     Spacer(modifier = Modifier.width(16.dp))
                     Button(onClick = onConfirm) {
-                        Text("Logout")
+                        Text(stringResource(R.string.sign_out))
                     }
                 }
             }

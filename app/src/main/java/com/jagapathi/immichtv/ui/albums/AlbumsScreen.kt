@@ -36,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -209,7 +208,10 @@ private fun AlbumCard(
             shape = ClickableSurfaceDefaults.shape(AlbumsDefaults.CoverShape),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
             border = ClickableSurfaceDefaults.border(
-                focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = AlbumsDefaults.CoverShape)
+                focusedBorder = Border(
+                    BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface),
+                    shape = AlbumsDefaults.CoverShape
+                )
             ),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,

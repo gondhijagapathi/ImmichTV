@@ -7,9 +7,12 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.AppTheme
@@ -18,7 +21,7 @@ sealed class SettingsCategory(
     @StringRes val titleRes: Int,
     @DrawableRes val iconRes: Int
 ) {
-    object Appearance : SettingsCategory(R.string.settings_appearance, R.drawable.ic_brush)
+    data object Appearance : SettingsCategory(R.string.settings_appearance, R.drawable.ic_brush)
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -28,8 +31,10 @@ fun SettingsScreen(
     onBackClick: () -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf<SettingsCategory>(SettingsCategory.Appearance) }
-    val currentTheme by viewModel.currentTheme.collectAsState()
+    val currentTheme by viewModel.currentTheme.collectAsStateWithLifecycle()
+    val firstCategoryFocusRequester = remember { FocusRequester() }
 
+    LaunchedEffect(Unit) { firstCategoryFocusRequester.requestFocus() }
     BackHandler(onBack = onBackClick)
 
     Row(
@@ -52,7 +57,8 @@ fun SettingsScreen(
             CategoryItem(
                 category = SettingsCategory.Appearance,
                 isSelected = selectedCategory == SettingsCategory.Appearance,
-                onSelected = { selectedCategory = SettingsCategory.Appearance }
+                onSelected = { selectedCategory = SettingsCategory.Appearance },
+                modifier = Modifier.focusRequester(firstCategoryFocusRequester)
             )
         }
 
@@ -81,7 +87,8 @@ fun SettingsScreen(
 private fun CategoryItem(
     category: SettingsCategory,
     isSelected: Boolean,
-    onSelected: () -> Unit
+    onSelected: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onSelected,
@@ -93,7 +100,7 @@ private fun CategoryItem(
             focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface
         ),
         shape = ClickableSurfaceDefaults.shape(MaterialTheme.shapes.medium),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
     ) {
@@ -184,7 +191,7 @@ private fun ThemeOption(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = theme.name,
+                text = stringResource(theme.labelRes()),
                 style = MaterialTheme.typography.bodyLarge
             )
             if (isSelected) {
@@ -197,4 +204,11 @@ private fun ThemeOption(
             }
         }
     }
+}
+
+@StringRes
+private fun AppTheme.labelRes(): Int = when (this) {
+    AppTheme.System -> R.string.theme_system
+    AppTheme.Light -> R.string.theme_light
+    AppTheme.Dark -> R.string.theme_dark
 }
