@@ -87,7 +87,7 @@ class TimelineViewModelTest {
         assertEquals("timeline", listRequest.url.parameters["visibility"])
         assertEquals("true", listRequest.url.parameters["withPartners"])
         assertEquals("true", listRequest.url.parameters["withStacked"])
-        assertEquals("key", listRequest.headers["x-api-key"])
+        assertEquals("Bearer token", listRequest.headers["Authorization"])
         val bucketRequest = immich.requests.first { it.url.encodedPath == "/api/timeline/bucket" }
         assertEquals("2024-05-01T00:00:00.000Z", bucketRequest.url.parameters["timeBucket"])
 
@@ -135,7 +135,7 @@ class TimelineViewModelTest {
         }
 
         val error = viewModel.state.await { it is TimelineUiState.Error } as TimelineUiState.Error
-        assertEquals("Couldn't load your photos. Invalid API key.", error.message)
+        assertEquals("Couldn't load your photos. Your session has expired. Sign in again.", error.message)
 
         fail = false
         viewModel.retry()

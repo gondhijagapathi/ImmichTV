@@ -75,7 +75,7 @@ class PreferenceRepositoryTest {
             id = "test_user",
             name = "Test User",
             profilePictureUrl = "http://example.com/pic.jpg",
-            credentials = ImmichCredentials("http://immich.local", "api_key_123")
+            credentials = ImmichCredentials("http://immich.local", "session_token_123")
         )
 
         repository.saveProfile(profile)
@@ -84,10 +84,10 @@ class PreferenceRepositoryTest {
         val restarted = restart()
         assertEquals(profile, restarted.activeProfile.await { it != null })
         assertEquals("http://immich.local", restarted.baseUrl)
-        assertEquals("api_key_123", restarted.apiKey)
+        assertEquals("session_token_123", restarted.accessToken)
 
         val onDisk = settingsFile.readBytes().decodeToString()
-        assertFalse("API key must not be stored in plain text", onDisk.contains("api_key_123"))
+        assertFalse("Session token must not be stored in plain text", onDisk.contains("session_token_123"))
         assertFalse(onDisk.contains("Test User"))
     }
 
@@ -104,7 +104,7 @@ class PreferenceRepositoryTest {
 
         repository.setActiveProfile("u2")
         assertEquals("u2", repository.activeProfile.await { it?.id == "u2" }?.id)
-        assertEquals("key2", repository.apiKey)
+        assertEquals("key2", repository.accessToken)
     }
 
     @Test
@@ -117,7 +117,7 @@ class PreferenceRepositoryTest {
 
         assertEquals(0, repository.getAllProfiles().size)
         assertNull(repository.activeProfile.await { it == null })
-        assertNull(repository.apiKey)
+        assertNull(repository.accessToken)
     }
 
     @Test
@@ -178,5 +178,18 @@ class PreferenceRepositoryTest {
         assertEquals(1, resets)
         assertEquals("hello", cipher.decrypt(encrypted).decodeToString())
         assertTrue(runCatching { cipher.decrypt(byteArrayOf(1, 2, 3)) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun `legacy api-key settings reset cleanly on upgrade`() = runBlocking {
+        val legacyJson = """{"profiles":[{"id":"u1","name":"User","profilePictureUrl":null,""" +
+            """"credentials":{"serverUrl":"http://immich.local","apiKey":"old-key"}}],""" +
+            """"activeProfileId":"u1","theme":"Dark"}"""
+        val cipher = AesGcmCipher(keyProvider = { key })
+        settingsFile.writeBytes(cipher.encrypt(legacyJson.encodeToByteArray()))
+
+        val restarted = restart()
+        assertEquals(AppSettings(), restarted.settings.await { it != null })
+        assertNull(restarted.activeProfile.value)
     }
 }

@@ -9,22 +9,23 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.io.BufferedReader
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.net.ServerSocket
 import kotlin.concurrent.thread
 
-class ApiKeyInterceptorTest {
+class AuthInterceptorTest {
 
     private val config = object : ImmichApiConfig {
         override var baseUrl: String? = "https://photos.example.com"
-        override var apiKey: String? = "secret"
+        override var accessToken: String? = "secret"
     }
 
-    /** Sends a request through the interceptor and returns the API key header that would go out. */
-    private fun sentApiKey(url: String): String? {
+    /** Sends a request through the interceptor and returns the Authorization header that would go out. */
+    private fun sentAuthHeader(url: String, existingHeader: String? = null): String? {
         var sent: Request? = null
         val client = OkHttpClient.Builder()
-            .addInterceptor(ApiKeyInterceptor(config))
+            .addInterceptor(AuthInterceptor(config))
             .addInterceptor { chain ->
                 sent = chain.request()
                 Response.Builder()
@@ -36,46 +37,49 @@ class ApiKeyInterceptorTest {
                     .build()
             }
             .build()
-        client.newCall(Request.Builder().url(url).build()).execute().close()
-        return sent!!.header(ApiKeyInterceptor.API_KEY_HEADER)
+        val builder = Request.Builder().url(url)
+        if (existingHeader != null) builder.header(AuthInterceptor.AUTHORIZATION_HEADER, existingHeader)
+        client.newCall(builder.build()).execute().close()
+        return sent!!.header(AuthInterceptor.AUTHORIZATION_HEADER)
     }
 
     @Test
-    fun `adds the key for the active server`() {
-        assertEquals("secret", sentApiKey("https://photos.example.com/api/people/p1/thumbnail"))
+    fun `adds the bearer token for the active server`() {
+        assertEquals("Bearer secret", sentAuthHeader("https://photos.example.com/api/people/p1/thumbnail"))
     }
 
     @Test
-    fun `never sends the key to other origins`() {
-        assertNull(sentApiKey("https://evil.example.com/api/people/p1/thumbnail"))
-        assertNull(sentApiKey("http://photos.example.com/api/people/p1/thumbnail"))
-        assertNull(sentApiKey("https://photos.example.com:8443/api/people/p1/thumbnail"))
+    fun `never sends or preserves the token for other origins`() {
+        assertNull(sentAuthHeader("https://evil.example.com/api/people/p1/thumbnail"))
+        assertNull(sentAuthHeader("https://evil.example.com/api/people/p1/thumbnail", "Bearer secret"))
+        assertNull(sentAuthHeader("http://photos.example.com/api/people/p1/thumbnail"))
+        assertNull(sentAuthHeader("https://photos.example.com:8443/api/people/p1/thumbnail"))
     }
 
     @Test
     fun `does nothing when logged out`() {
         config.baseUrl = null
-        config.apiKey = null
-        assertNull(sentApiKey("https://photos.example.com/api/people/p1/thumbnail"))
+        config.accessToken = null
+        assertNull(sentAuthHeader("https://photos.example.com/api/people/p1/thumbnail"))
     }
 
     @Test
-    fun `strips a carried-over key on cross-origin requests and redirects`() {
-        var targetKey: String? = "not-called"
-        var originKey: String? = null
+    fun `strips the token on cross-origin redirects`() {
+        var targetHeader: String? = "not-called"
+        var originHeader: String? = null
         ServerSocket(0).use { target ->
             ServerSocket(0).use { origin ->
                 target.soTimeout = 5_000
                 origin.soTimeout = 5_000
                 val targetThread = thread {
                     target.accept().use { socket ->
-                        targetKey = readHeader(socket.getInputStream(), ApiKeyInterceptor.API_KEY_HEADER)
+                        targetHeader = readHeader(socket.getInputStream(), AuthInterceptor.AUTHORIZATION_HEADER)
                         socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".toByteArray())
                     }
                 }
                 val originThread = thread {
                     origin.accept().use { socket ->
-                        originKey = readHeader(socket.getInputStream(), ApiKeyInterceptor.API_KEY_HEADER)
+                        originHeader = readHeader(socket.getInputStream(), AuthInterceptor.AUTHORIZATION_HEADER)
                         val response = "HTTP/1.1 302 Found\r\n" +
                             "Location: http://127.0.0.1:${target.localPort}/stolen\r\n" +
                             "Content-Length: 0\r\n\r\n"
@@ -84,7 +88,7 @@ class ApiKeyInterceptorTest {
                 }
                 config.baseUrl = "http://127.0.0.1:${origin.localPort}"
                 val client = OkHttpClient.Builder()
-                    .addNetworkInterceptor(ApiKeyInterceptor(config))
+                    .addNetworkInterceptor(AuthInterceptor(config))
                     .build()
                 client.newCall(Request.Builder().url("http://127.0.0.1:${origin.localPort}/api/assets/1").build())
                     .execute().close()
@@ -92,11 +96,11 @@ class ApiKeyInterceptorTest {
                 targetThread.join(5_000)
             }
         }
-        assertEquals("secret", originKey)
-        assertNull(targetKey)
+        assertEquals("Bearer secret", originHeader)
+        assertNull(targetHeader)
     }
 
-    private fun readHeader(stream: java.io.InputStream, name: String): String? {
+    private fun readHeader(stream: InputStream, name: String): String? {
         val reader = BufferedReader(InputStreamReader(stream))
         var found: String? = null
         while (true) {

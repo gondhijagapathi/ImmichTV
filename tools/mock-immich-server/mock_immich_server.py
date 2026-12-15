@@ -11,7 +11,7 @@ to check. With --photos it shows the photos in a folder instead, for screenshots
 Needs Python 3.10+, ImageMagick 7 (`magick`) and, to play videos, ffmpeg. Nothing else.
 
     python3 tools/mock-immich-server/mock_immich_server.py
-    # From the Android emulator the server is http://10.0.2.2:2283, API key "test-api-key".
+    # From the Android emulator: http://10.0.2.2:2283, email "demo@example.com", password "password".
 """
 
 import argparse
@@ -23,6 +23,7 @@ import json
 import math
 import random
 import re
+import secrets
 import shutil
 import subprocess
 import threading
@@ -375,13 +376,73 @@ class Library:
 class Handler(BaseHTTPRequestHandler):
     server_version = "MockImmich/1.0"
     library: Library
-    api_key: str
+    email: str
+    password: str
+    sessions: set = set()
+    sessions_guard = threading.Lock()
     delay: float
     legacy_durations: bool
     legacy_albums: bool
     cache_dir: Path
     render_locks: dict = {}
     render_locks_guard = threading.Lock()
+
+    def _bearer_token(self):
+        auth = self.headers.get("Authorization", "")
+        if auth.lower().startswith("bearer "):
+            return auth[7:]
+        return None
+
+    def _is_authorized(self):
+        token = self._bearer_token()
+        if not token:
+            return False
+        with self.sessions_guard:
+            return token in self.sessions
+
+    def do_POST(self):
+        path = urlparse(self.path).path.rstrip("/")
+        if not path.startswith("/api/"):
+            return self.not_found()
+        path = path[len("/api"):]
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        if self.delay:
+            time.sleep(self.delay)
+
+        if path == "/auth/login":
+            try:
+                body = json.loads(raw.decode() or "{}")
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return self.send_json({"message": "Invalid JSON", "statusCode": 400, "error": "Bad Request"},
+                                      HTTPStatus.BAD_REQUEST)
+            if (body.get("email") or "").strip().lower() != self.email.lower() or body.get("password") != self.password:
+                return self.send_json({"message": "Incorrect email or password", "statusCode": 401,
+                                       "error": "Unauthorized"}, HTTPStatus.UNAUTHORIZED)
+            token = secrets.token_urlsafe(32)
+            with self.sessions_guard:
+                self.sessions.add(token)
+            return self.send_json({
+                "accessToken": token,
+                "userId": self.library.user_id,
+                "userEmail": self.email,
+                "name": "Demo User",
+                "profileImagePath": "profile.jpg",
+                "isAdmin": True,
+                "isOnboarded": True,
+                "shouldChangePassword": False,
+            }, HTTPStatus.CREATED)
+
+        if path == "/auth/logout":
+            token = self._bearer_token()
+            if not token or not self._is_authorized():
+                return self.send_json({"message": "Invalid session", "statusCode": 401,
+                                       "error": "Unauthorized"}, HTTPStatus.UNAUTHORIZED)
+            with self.sessions_guard:
+                self.sessions.discard(token)
+            return self.send_json({"successful": True, "redirectUri": "/auth/login"})
+
+        return self.not_found()
 
     def do_GET(self):
         url = urlparse(self.path)
@@ -395,15 +456,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"res": "pong"})
         if path == "/server/version":
             return self.send_json({"major": 3, "minor": 2, "patch": 2, "prerelease": None})
-        if self.headers.get("x-api-key") != self.api_key:
-            return self.send_json({"message": "Invalid API key", "statusCode": 401,
+        if not self._is_authorized():
+            return self.send_json({"message": "Invalid session", "statusCode": 401,
                                    "error": "Unauthorized"}, HTTPStatus.UNAUTHORIZED)
         if self.delay:
             time.sleep(self.delay)
 
         parts = path.strip("/").split("/")
         if path == "/users/me":
-            return self.send_json({"id": self.library.user_id, "email": "demo@example.com", "name": "Demo User",
+            return self.send_json({"id": self.library.user_id, "email": self.email, "name": "Demo User",
                                    "profileImagePath": "profile.jpg"})
         if len(parts) == 3 and parts[0] == "users" and parts[2] == "profile-image":
             return self.send_image(f"profile-{parts[1]}", lambda out: self.render_avatar(out, "#5c6bc0", "DU"))
@@ -706,7 +767,8 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=2283)
-    parser.add_argument("--api-key", default="test-api-key")
+    parser.add_argument("--email", default="demo@example.com")
+    parser.add_argument("--password", default="password")
     parser.add_argument("--assets", type=int, default=800, help="how many photos and videos to make up")
     parser.add_argument("--years", type=int, default=3, help="how far back the library goes")
     parser.add_argument("--seed", type=int, default=42, help="same seed, same library")
@@ -725,7 +787,8 @@ def main():
 
     args.cache_dir.mkdir(parents=True, exist_ok=True)
     Handler.library = Library(args.assets, args.seed, args.years, args.photos)
-    Handler.api_key = args.api_key
+    Handler.email = args.email
+    Handler.password = args.password
     Handler.delay = args.delay_ms / 1000
     Handler.legacy_durations = args.legacy_durations
     Handler.legacy_albums = args.legacy_albums
@@ -734,7 +797,7 @@ def main():
     library = Handler.library
     months = len({asset["local"].strftime("%Y-%m") for asset in library.assets})
     print(f"Mock Immich server on http://0.0.0.0:{args.port} (emulator: http://10.0.2.2:{args.port})")
-    print(f"API key: {args.api_key}")
+    print(f"Login: {args.email} / {args.password}")
     videos = sum(asset["is_video"] for asset in library.assets)
     print(f"Library: {len(library.assets)} assets ({videos} videos) over {months} months and "
           f"{len(library.albums)} albums, images and videos cached in {args.cache_dir}", flush=True)

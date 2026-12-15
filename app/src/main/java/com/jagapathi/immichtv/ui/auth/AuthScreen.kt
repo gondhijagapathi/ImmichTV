@@ -1,17 +1,35 @@
 package com.jagapathi.immichtv.ui.auth
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -19,6 +37,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -26,7 +45,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -34,7 +52,6 @@ import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.jagapathi.immichtv.R
-import com.jagapathi.immichtv.util.QrCodeGenerator
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -43,13 +60,16 @@ fun AuthScreen(
     onLoginSuccess: () -> Unit
 ) {
     val serverUrl by viewModel.serverUrl.collectAsStateWithLifecycle()
-    val apiKey by viewModel.apiKey.collectAsStateWithLifecycle()
+    val email by viewModel.email.collectAsStateWithLifecycle()
+    val password by viewModel.password.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val loginSuccess by viewModel.loginSuccessEvent.collectAsStateWithLifecycle()
-    val pairingUrl by viewModel.pairingUrl.collectAsStateWithLifecycle()
-    val isPairingUnavailable by viewModel.isPairingUnavailable.collectAsStateWithLifecycle()
-    val isPairingStarting by viewModel.isPairingStarting.collectAsStateWithLifecycle()
+    val serverUrlFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        serverUrlFocusRequester.requestFocus()
+    }
 
     LaunchedEffect(loginSuccess) {
         if (loginSuccess) {
@@ -57,128 +77,114 @@ fun AuthScreen(
             onLoginSuccess()
         }
     }
-    
-    Row(
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 48.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center
     ) {
-        // QR Code Section
         Column(
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.weight(1f)
+            verticalArrangement = Arrangement.Center
         ) {
-            Text(
-                text = stringResource(R.string.auth_scan_title),
-                fontSize = 24.sp,
-                modifier = Modifier.padding(bottom = 16.dp)
-            )
-            val url = pairingUrl
-            if (url != null) {
-                val qrCodeBitmap = remember(url) {
-                    QrCodeGenerator.generateQrCode(url, 500).asImageBitmap()
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Image(
-                    bitmap = qrCodeBitmap,
-                    contentDescription = stringResource(R.string.auth_qr_description),
-                    modifier = Modifier.size(250.dp)
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = stringResource(R.string.auth_visit_url, url),
-                    fontSize = 14.sp
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = null,
+                    modifier = Modifier.size(56.dp)
                 )
                 Text(
-                    text = stringResource(R.string.auth_same_wifi),
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 4.dp)
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineMedium
                 )
-            } else {
-                Box(
-                    modifier = Modifier.size(250.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isPairingStarting) {
-                        CircularProgressIndicator()
-                    } else {
-                        Text(
-                            text = stringResource(
-                                if (isPairingUnavailable) R.string.auth_pairing_unavailable
-                                else R.string.auth_connect_network
-                            ),
-                            fontSize = 14.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
             }
-        }
-
-        // Manual Login Section
-        Column(
-            modifier = Modifier.weight(1f).padding(horizontal = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = stringResource(R.string.auth_manual_title),
-                fontSize = 24.sp,
-                modifier = Modifier.padding(bottom = 24.dp)
+                text = stringResource(R.string.auth_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
+
+            Spacer(modifier = Modifier.height(20.dp))
 
             TvTextField(
                 value = serverUrl,
                 onValueChange = viewModel::onServerUrlChange,
                 label = stringResource(R.string.auth_server_url),
                 placeholder = stringResource(R.string.auth_server_url_placeholder),
+                enabled = !isLoading,
                 keyboardOptions = KeyboardOptions(
                     autoCorrectEnabled = false,
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Next
+                ),
+                modifier = Modifier.focusRequester(serverUrlFocusRequester)
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            TvTextField(
+                value = email,
+                onValueChange = viewModel::onEmailChange,
+                label = stringResource(R.string.auth_email),
+                placeholder = stringResource(R.string.auth_email_placeholder),
+                enabled = !isLoading,
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Email,
+                    imeAction = ImeAction.Next
                 )
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             TvTextField(
-                value = apiKey,
-                onValueChange = viewModel::onApiKeyChange,
-                label = stringResource(R.string.auth_api_key),
+                value = password,
+                onValueChange = viewModel::onPasswordChange,
+                label = stringResource(R.string.auth_password),
+                enabled = !isLoading,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(
                     autoCorrectEnabled = false,
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done
-                )
+                ),
+                hideKeyboardOnDone = true
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Button(
-                onClick = {
-                    viewModel.login()
-                },
+                onClick = viewModel::login,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !isLoading
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
-                        color = LocalContentColor.current,
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Text(stringResource(R.string.auth_login))
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = LocalContentColor.current,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(stringResource(R.string.auth_sign_in))
+                    }
                 }
             }
 
-            if (errorMessage != null) {
+            errorMessage?.let { message ->
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = errorMessage!!,
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
-                    fontSize = 12.sp
+                    textAlign = TextAlign.Center
                 )
             }
         }
@@ -201,8 +207,11 @@ private fun TvTextField(
     onValueChange: (String) -> Unit,
     label: String,
     keyboardOptions: KeyboardOptions,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     placeholder: String? = null,
-    visualTransformation: VisualTransformation = VisualTransformation.None
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    hideKeyboardOnDone: Boolean = false
 ) {
     var isEditing by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -215,10 +224,11 @@ private fun TvTextField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
+        enabled = enabled,
         readOnly = !isEditing,
         label = { androidx.compose.material3.Text(label) },
         placeholder = placeholder?.let { { androidx.compose.material3.Text(it) } },
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { if (!it.isFocused) isEditing = false }
             .onPreviewKeyEvent { event ->
@@ -251,6 +261,7 @@ private fun TvTextField(
         keyboardOptions = keyboardOptions,
         keyboardActions = KeyboardActions(onAny = {
             isEditing = false
+            if (hideKeyboardOnDone) keyboardController?.hide()
             focusManager.moveFocus(FocusDirection.Down)
         })
     )

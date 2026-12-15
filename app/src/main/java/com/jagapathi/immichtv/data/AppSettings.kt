@@ -22,7 +22,7 @@ enum class AppTheme {
 }
 
 /**
- * Stores [AppSettings] as JSON encrypted with [cipher], since they contain API keys. Anything that
+ * Stores [AppSettings] as JSON encrypted with [cipher], since they contain session tokens. Anything that
  * can't be decrypted or parsed (e.g. the Keystore key was lost) is reported as corrupt, so the
  * DataStore's corruption handler resets it instead of the app crashing.
  */
