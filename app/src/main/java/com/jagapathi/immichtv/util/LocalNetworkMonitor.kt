@@ -32,10 +32,7 @@ class LocalNetworkMonitor @Inject constructor(
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                val address = linkProperties.linkAddresses
-                    .map { it.address }
-                    .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-                    ?.hostAddress
+                val address = linkProperties.lanIpv4Address()
                 if (address != null) addresses[network] = address else addresses.remove(network)
                 publish()
             }
@@ -43,6 +40,18 @@ class LocalNetworkMonitor @Inject constructor(
             override fun onLost(network: Network) {
                 addresses.remove(network)
                 publish()
+            }
+        }
+
+        // Seed from the current network so the first emission already carries the IP when connected.
+        connectivityManager.activeNetwork?.let { active ->
+            val caps = connectivityManager.getNetworkCapabilities(active)
+            val isLan = caps != null && (
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                )
+            if (isLan) {
+                connectivityManager.getLinkProperties(active)?.lanIpv4Address()?.let { addresses[active] = it }
             }
         }
 
@@ -56,4 +65,9 @@ class LocalNetworkMonitor @Inject constructor(
         connectivityManager.registerNetworkCallback(request, callback)
         awaitClose { connectivityManager.unregisterNetworkCallback(callback) }
     }.distinctUntilChanged()
+
+    private fun LinkProperties.lanIpv4Address(): String? = linkAddresses
+        .map { it.address }
+        .firstOrNull { it is Inet4Address && !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isMulticastAddress }
+        ?.hostAddress
 }

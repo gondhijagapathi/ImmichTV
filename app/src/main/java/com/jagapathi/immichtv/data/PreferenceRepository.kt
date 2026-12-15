@@ -34,8 +34,8 @@ class PreferenceRepository(
 
     suspend fun getAllProfiles(): List<UserProfile> = dataStore.data.first().profiles
 
-    /** Adds or updates [profile]. It becomes active if no other profile is. */
-    suspend fun saveProfile(profile: UserProfile) {
+    /** Adds or updates [profile]. It becomes active when [setActive] is true or no other profile is. */
+    suspend fun saveProfile(profile: UserProfile, setActive: Boolean = false) {
         dataStore.updateData { settings ->
             val exists = settings.profiles.any { it.id == profile.id }
             settings.copy(
@@ -44,7 +44,7 @@ class PreferenceRepository(
                 } else {
                     settings.profiles + profile
                 },
-                activeProfileId = settings.activeProfile?.id ?: profile.id
+                activeProfileId = if (setActive) profile.id else settings.activeProfile?.id ?: profile.id
             )
         }
     }
@@ -69,8 +69,13 @@ class PreferenceRepository(
     }
 
     suspend fun clearCredentials() {
-        val activeId = dataStore.data.first().activeProfileId ?: return
-        deleteProfile(activeId)
+        dataStore.updateData { settings ->
+            val activeId = settings.activeProfileId ?: return@updateData settings
+            settings.copy(
+                profiles = settings.profiles.filterNot { it.id == activeId },
+                activeProfileId = null
+            )
+        }
     }
 
     suspend fun setTheme(theme: AppTheme) {

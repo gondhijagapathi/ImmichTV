@@ -8,6 +8,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.parameters
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -117,6 +118,20 @@ class LocalAuthServerTest {
             } finally {
                 authServer.stop()
             }
+        }
+    }
+
+    @Test
+    fun `start does not bind after stop has already been called`() = runBlocking {
+        ServerSocket(0).use { probe ->
+            val port = probe.localPort
+            probe.close()
+            val authServer = LocalAuthServer(preferredPort = port) { _, _ -> null }
+            authServer.stop()
+            val result = runCatching { authServer.start() }
+            assertTrue(result.exceptionOrNull() is CancellationException)
+            // The port must remain free.
+            ServerSocket(port).close()
         }
     }
 }

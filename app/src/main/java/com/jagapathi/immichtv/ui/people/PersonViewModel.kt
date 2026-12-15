@@ -64,11 +64,12 @@ class PersonViewModel @AssistedInject constructor(
     }
 
     private suspend fun loadPerson(): PersonUiState = try {
+        val serverUrl = apiService.baseUrl ?: throw IllegalStateException("Server URL not configured")
         coroutineScope {
             val person = async { apiService.getPerson(personId) }
             val statistics = async { apiService.getPersonStatistics(personId) }
             PersonUiState.Ready(
-                person.await().let { it.toPersonUi(apiService.getPersonThumbnailUrl(it.id, it.updatedAt)) },
+                person.await().let { it.toPersonUi(apiService.getPersonThumbnailUrl(it.id, it.updatedAt, serverUrl)) },
                 statistics.await().assets
             )
         }

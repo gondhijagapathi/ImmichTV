@@ -62,8 +62,9 @@ class AlbumViewModel @AssistedInject constructor(
     }
 
     private suspend fun loadAlbum(userId: String): AlbumUiState = try {
+        val serverUrl = apiService.baseUrl ?: throw IllegalStateException("Server URL not configured")
         val album = apiService.getAlbum(albumId)
-        AlbumUiState.Ready(album.toAlbumUi(userId) { apiService.getAssetThumbnailUrl(it, ThumbnailSize.Thumbnail) })
+        AlbumUiState.Ready(album.toAlbumUi(userId) { apiService.getAssetThumbnailUrl(it, ThumbnailSize.Thumbnail, serverUrl) })
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

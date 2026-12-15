@@ -48,11 +48,21 @@ class AuthViewModel @Inject constructor(
         _loginSuccessEvent.value = false
     }
 
-    private val authServer = LocalAuthServer { url, key -> login(url, key) }
+    private val authServer = LocalAuthServer(
+        onError = { Log.w(TAG, "Login server error", it) }
+    ) { url, key -> login(url, key) }
     private val authServerPort = MutableStateFlow<Int?>(null)
 
     private val _isPairingUnavailable = MutableStateFlow(false)
     val isPairingUnavailable = _isPairingUnavailable.asStateFlow()
+
+    /** True while the local login server is still starting, before showing a missing-network hint. */
+    val isPairingStarting: StateFlow<Boolean> = combine(
+        authServerPort,
+        _isPairingUnavailable
+    ) { port, unavailable ->
+        port == null && !unavailable
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     /** Address the phone opens to log in, or null until the TV has a local network address. */
     val pairingUrl: StateFlow<String?> = combine(
@@ -109,12 +119,12 @@ class AuthViewModel @Inject constructor(
             val user = apiService.getUserMe(serverUrl, apiKey)
             val profile = UserProfile(
                 id = user.id,
-                name = user.name ?: user.email ?: "Immich User",
-                profilePictureUrl = apiService.getProfileImageUrl(user.id, serverUrl),
+                name = user.name?.ifBlank { null } ?: user.email?.ifBlank { null } ?: "Immich User",
+                profilePictureUrl = user.profileImagePath?.takeIf { it.isNotBlank() }
+                    ?.let { apiService.getProfileImageUrl(user.id, serverUrl, user.profileChangedAt) },
                 credentials = ImmichCredentials(serverUrl, apiKey)
             )
-            repository.saveProfile(profile)
-            repository.setActiveProfile(profile.id)
+            repository.saveProfile(profile, setActive = true)
             _loginSuccessEvent.value = true
             null
         } catch (e: CancellationException) {

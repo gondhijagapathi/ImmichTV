@@ -15,6 +15,7 @@ import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.request.*
 import io.ktor.http.encodeURLQueryComponent
 import io.ktor.serialization.kotlinx.json.*
+import io.ktor.util.AttributeKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -59,9 +60,14 @@ class ImmichApiService(
         }
     }
 
-    fun getProfileImageUrl(userId: String, serverUrl: String? = null): String {
+    fun getProfileImageUrl(
+        userId: String,
+        serverUrl: String? = null,
+        updatedAt: Instant? = null
+    ): String {
         val url = requireBaseUrl(serverUrl)
-        return getFullUrl(url, "users/$userId/profile-image")
+        val imageUrl = getFullUrl(url, "users/$userId/profile-image")
+        return if (updatedAt == null) imageUrl else "$imageUrl?updatedAt=${updatedAt.toString().encodeURLQueryComponent()}"
     }
 
     suspend fun getAlbums(shared: Boolean? = null): List<ImmichAlbumDto> {
@@ -113,15 +119,23 @@ class ImmichApiService(
     /** Fetches every page of visible people. */
     suspend fun getAllPeople(): List<ImmichPersonResponseDto> {
         val people = mutableListOf<ImmichPersonResponseDto>()
+        val seenIds = mutableSetOf<String>()
         var page = 1
-        while (true) {
+        while (page <= MAX_PEOPLE_PAGES) {
             val response = getPeople(page)
-            people += response.people
+            var added = false
+            for (person in response.people) {
+                if (seenIds.add(person.id)) {
+                    people += person
+                    added = true
+                }
+            }
             // Servers that predate pagination omit hasNextPage and return everyone at once.
-            if (!response.hasNextPage || response.people.isEmpty()) break
+            // Stop as well if a server repeats the same page while reporting hasNextPage = true.
+            if (!response.hasNextPage || !added) break
             page++
         }
-        return people.distinctBy { it.id }
+        return people
     }
 
     suspend fun getPerson(id: String): ImmichPersonResponseDto {
@@ -149,8 +163,12 @@ class ImmichApiService(
      * [updatedAt] changes the URL when the person's face photo does, so a cached copy isn't shown.
      * The Immich web app does the same.
      */
-    fun getPersonThumbnailUrl(id: String, updatedAt: Instant? = null): String {
-        val url = requireBaseUrl(null)
+    fun getPersonThumbnailUrl(
+        id: String,
+        updatedAt: Instant? = null,
+        serverUrl: String? = null
+    ): String {
+        val url = requireBaseUrl(serverUrl)
         val thumbnailUrl = getFullUrl(url, "people/$id/thumbnail")
         return if (updatedAt == null) thumbnailUrl else "$thumbnailUrl?updatedAt=${updatedAt.toString().encodeURLQueryComponent()}"
     }
@@ -215,6 +233,8 @@ class ImmichApiService(
 
     companion object {
         const val PEOPLE_PAGE_SIZE = 500
+        private const val MAX_PEOPLE_PAGES = 100
+        private val ApiKeyOriginKey = AttributeKey<String>("ImmichApiKeyOrigin")
 
         fun createDefaultClient(okHttpClient: OkHttpClient = OkHttpClient()) = HttpClient(OkHttp) {
             expectSuccess = true
@@ -226,6 +246,24 @@ class ImmichApiService(
                     ignoreUnknownKeys = true
                     coerceInputValues = true
                 })
+            }
+        }.installApiKeyRedirectGuard()
+
+        /**
+         * Strips `x-api-key` if a redirect sends a request to a different origin, since Ktor only
+         * strips `Authorization` automatically.
+         */
+        internal fun HttpClient.installApiKeyRedirectGuard(): HttpClient = apply {
+            sendPipeline.intercept(HttpSendPipeline.State) {
+                if (!context.headers.contains(ApiKeyInterceptor.API_KEY_HEADER)) return@intercept
+                val port = context.url.port.takeIf { it != 0 } ?: context.url.protocol.defaultPort
+                val origin = "${context.url.protocol.name}://${context.url.host.lowercase()}:$port"
+                val original = context.attributes.getOrNull(ApiKeyOriginKey)
+                if (original == null) {
+                    context.attributes.put(ApiKeyOriginKey, origin)
+                } else if (original != origin) {
+                    context.headers.remove(ApiKeyInterceptor.API_KEY_HEADER)
+                }
             }
         }
     }

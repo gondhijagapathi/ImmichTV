@@ -6,9 +6,9 @@ import okhttp3.Interceptor
 import okhttp3.Response
 
 /**
- * Adds the active profile's API key to requests for that profile's server, so image loading
- * doesn't need to thread credentials through every composable. Requests to any other origin are
- * left untouched so the key never leaks to a third party.
+ * Installed as a network interceptor so each HTTP hop — including redirects — is checked against
+ * the active profile's origin. Adds the API key for the active server and strips any carried-over
+ * key from requests to other origins, since OkHttp only strips standard auth headers on redirect.
  */
 class ApiKeyInterceptor(private val config: ImmichApiConfig) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -16,9 +16,11 @@ class ApiKeyInterceptor(private val config: ImmichApiConfig) : Interceptor {
         val apiKey = config.apiKey
         val server = config.baseUrl?.trim()?.toHttpUrlOrNull()
 
-        if (apiKey == null || server == null || request.header(API_KEY_HEADER) != null ||
-            !request.url.hasSameOrigin(server)
-        ) {
+        if (server == null || !request.url.hasSameOrigin(server)) {
+            if (request.header(API_KEY_HEADER) == null) return chain.proceed(request)
+            return chain.proceed(request.newBuilder().removeHeader(API_KEY_HEADER).build())
+        }
+        if (apiKey == null || request.header(API_KEY_HEADER) != null) {
             return chain.proceed(request)
         }
         return chain.proceed(request.newBuilder().header(API_KEY_HEADER, apiKey).build())

@@ -21,6 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.security.InvalidKeyException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
@@ -41,7 +42,7 @@ class PreferenceRepositoryTest {
     private fun open(key: SecretKey = this.key): PreferenceRepository {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val dataStore = DataStoreFactory.create(
-            serializer = AppSettingsSerializer(AesGcmCipher { key }),
+            serializer = AppSettingsSerializer(AesGcmCipher(keyProvider = { key })),
             corruptionHandler = ReplaceFileCorruptionHandler { AppSettings() },
             scope = scope,
             produceFile = { settingsFile }
@@ -140,5 +141,42 @@ class PreferenceRepositoryTest {
 
         assertEquals(AppSettings(), settings)
         assertNull(restarted.activeProfile.value)
+    }
+
+    @Test
+    fun `saveProfile with setActive activates immediately and clearCredentials resets active`() = runBlocking {
+        val p1 = UserProfile("u1", "User 1", null, ImmichCredentials("url1", "key1"))
+        val p2 = UserProfile("u2", "User 2", null, ImmichCredentials("url2", "key2"))
+
+        repository.saveProfile(p1)
+        repository.saveProfile(p2, setActive = true)
+        assertEquals("u2", repository.activeProfile.await { it?.id == "u2" }?.id)
+
+        repository.clearCredentials()
+        assertNull(repository.activeProfile.await { it == null })
+        assertEquals(listOf("u1"), repository.getAllProfiles().map { it.id })
+    }
+
+    @Test
+    fun `cipher resets an invalidated key on encrypt and rejects short messages`() {
+        var resets = 0
+        var activeKey: SecretKey = object : SecretKey {
+            override fun getAlgorithm() = "AES"
+            override fun getFormat() = "RAW"
+            // Invalid AES key length (1 byte) forces Cipher.init to throw InvalidKeyException.
+            override fun getEncoded() = byteArrayOf(0)
+        }
+        val cipher = AesGcmCipher(
+            keyProvider = { activeKey },
+            resetKey = {
+                resets++
+                activeKey = newKey()
+            }
+        )
+
+        val encrypted = cipher.encrypt("hello".encodeToByteArray())
+        assertEquals(1, resets)
+        assertEquals("hello", cipher.decrypt(encrypted).decodeToString())
+        assertTrue(runCatching { cipher.decrypt(byteArrayOf(1, 2, 3)) }.exceptionOrNull() is IllegalArgumentException)
     }
 }
