@@ -1,6 +1,7 @@
 package com.jagapathi.immichtv.network
 
 import com.jagapathi.immichtv.model.ImmichAlbumDto
+import com.jagapathi.immichtv.model.ImmichCredentials
 import com.jagapathi.immichtv.model.ImmichLoginRequestDto
 import com.jagapathi.immichtv.model.ImmichLoginResponseDto
 import com.jagapathi.immichtv.model.ImmichPeopleDto
@@ -15,16 +16,21 @@ import io.ktor.client.call.*
 import io.ktor.client.engine.okhttp.*
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.request.*
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.Url
+import io.ktor.http.contentLength
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLQueryComponent
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.util.AttributeKey
+import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.io.readByteArray
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.time.Instant
@@ -52,8 +58,16 @@ class ImmichApiService(
         return override ?: config.baseUrl ?: throw IllegalStateException("Server URL not configured")
     }
 
-    private fun requireAccessToken(override: String?): String {
-        return override ?: config.accessToken ?: throw IllegalStateException("Access token not configured")
+    private fun requireCredentials(
+        serverUrl: String? = null,
+        accessToken: String? = null
+    ): ImmichCredentials {
+        if (serverUrl != null && accessToken != null) return ImmichCredentials(serverUrl, accessToken)
+        // Snapshot serverUrl and accessToken together so a profile switch can't mix them.
+        val snapshot = config.credentials
+        val url = serverUrl ?: snapshot?.serverUrl ?: throw IllegalStateException("Server URL not configured")
+        val token = accessToken ?: snapshot?.accessToken ?: throw IllegalStateException("Access token not configured")
+        return ImmichCredentials(url, token)
     }
 
     private fun HttpRequestBuilder.bearerAuth(token: String) {
@@ -74,21 +88,19 @@ class ImmichApiService(
 
     /** Revokes the current session on the server. */
     suspend fun logout(serverUrl: String? = null, accessToken: String? = null) {
-        val url = requireBaseUrl(serverUrl)
-        val token = requireAccessToken(accessToken)
+        val creds = requireCredentials(serverUrl, accessToken)
         withContext(Dispatchers.IO) {
-            client.post(getFullUrl(url, "auth/logout")) {
-                bearerAuth(token)
+            client.post(getFullUrl(creds.serverUrl, "auth/logout")) {
+                bearerAuth(creds.accessToken)
             }
         }
     }
 
     suspend fun getUserMe(serverUrl: String? = null, accessToken: String? = null): ImmichUserDto {
-        val url = requireBaseUrl(serverUrl)
-        val token = requireAccessToken(accessToken)
+        val creds = requireCredentials(serverUrl, accessToken)
         return withContext(Dispatchers.IO) {
-            client.get(getFullUrl(url, "users/me")) {
-                bearerAuth(token)
+            client.get(getFullUrl(creds.serverUrl, "users/me")) {
+                bearerAuth(creds.accessToken)
             }.body()
         }
     }
@@ -103,12 +115,36 @@ class ImmichApiService(
         return if (updatedAt == null) imageUrl else "$imageUrl?updatedAt=${updatedAt.toString().encodeURLQueryComponent()}"
     }
 
-    suspend fun getAlbums(shared: Boolean? = null): List<ImmichAlbumDto> {
-        val url = requireBaseUrl(null)
-        val token = requireAccessToken(null)
+    /**
+     * Downloads a profile image using explicit credentials, refusing to attach the token unless
+     * [profileImageUrl] shares the same origin as [serverUrl] and skipping responses larger than
+     * [maxBytes].
+     */
+    suspend fun downloadProfileImage(
+        profileImageUrl: String,
+        serverUrl: String,
+        accessToken: String,
+        maxBytes: Int = MAX_PROFILE_IMAGE_BYTES
+    ): ByteArray? {
+        val target = runCatching { Url(profileImageUrl) }.getOrNull() ?: return null
+        val origin = runCatching { Url(serverUrl.trim()) }.getOrNull() ?: return null
+        if (!target.hasSameOrigin(origin)) return null
         return withContext(Dispatchers.IO) {
-            client.get(getFullUrl(url, "albums")) {
-                bearerAuth(token)
+            val response = client.get(profileImageUrl) {
+                bearerAuth(accessToken)
+            }
+            val declaredLength = response.contentLength()
+            if (declaredLength != null && declaredLength > maxBytes) return@withContext null
+            val bytes = response.bodyAsChannel().readBuffer((maxBytes + 1).toLong()).readByteArray()
+            bytes.takeIf { it.size <= maxBytes }
+        }
+    }
+
+    suspend fun getAlbums(shared: Boolean? = null): List<ImmichAlbumDto> {
+        val creds = requireCredentials()
+        return withContext(Dispatchers.IO) {
+            client.get(getFullUrl(creds.serverUrl, "albums")) {
+                bearerAuth(creds.accessToken)
                 parameter("shared", shared)
             }.body()
         }
@@ -126,11 +162,10 @@ class ImmichApiService(
     }
 
     suspend fun getAlbum(id: String): ImmichAlbumDto {
-        val url = requireBaseUrl(null)
-        val token = requireAccessToken(null)
+        val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
-            client.get(getFullUrl(url, "albums/$id")) {
-                bearerAuth(token)
+            client.get(getFullUrl(creds.serverUrl, "albums/$id")) {
+                bearerAuth(creds.accessToken)
                 // Servers before Immich v3 send every asset in the album unless told not to.
                 parameter("withoutAssets", true)
             }.body()
@@ -138,11 +173,10 @@ class ImmichApiService(
     }
 
     suspend fun getPeople(page: Int = 1, size: Int = PEOPLE_PAGE_SIZE): ImmichPeopleDto {
-        val url = requireBaseUrl(null)
-        val token = requireAccessToken(null)
+        val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
-            client.get(getFullUrl(url, "people")) {
-                bearerAuth(token)
+            client.get(getFullUrl(creds.serverUrl, "people")) {
+                bearerAuth(creds.accessToken)
                 parameter("page", page)
                 parameter("size", size)
             }.body()
@@ -172,22 +206,20 @@ class ImmichApiService(
     }
 
     suspend fun getPerson(id: String): ImmichPersonResponseDto {
-        val url = requireBaseUrl(null)
-        val token = requireAccessToken(null)
+        val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
-            client.get(getFullUrl(url, "people/$id")) {
-                bearerAuth(token)
+            client.get(getFullUrl(creds.serverUrl, "people/$id")) {
+                bearerAuth(creds.accessToken)
             }.body()
         }
     }
 
     /** Counts the photos and videos of a person, leaving out archived ones as the timeline does. */
     suspend fun getPersonStatistics(id: String): ImmichPersonStatisticsDto {
-        val url = requireBaseUrl(null)
-        val token = requireAccessToken(null)
+        val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
-            client.get(getFullUrl(url, "people/$id/statistics")) {
-                bearerAuth(token)
+            client.get(getFullUrl(creds.serverUrl, "people/$id/statistics")) {
+                bearerAuth(creds.accessToken)
             }.body()
         }
     }
@@ -208,11 +240,10 @@ class ImmichApiService(
 
     /** Lists the months that have assets matching [query], newest first. */
     suspend fun getTimeBuckets(query: TimelineQuery): List<TimeBucketDto> {
-        val url = requireBaseUrl(null)
-        val token = requireAccessToken(null)
+        val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
-            client.get(getFullUrl(url, "timeline/buckets")) {
-                bearerAuth(token)
+            client.get(getFullUrl(creds.serverUrl, "timeline/buckets")) {
+                bearerAuth(creds.accessToken)
                 timelineFilters(query)
             }.body()
         }
@@ -220,11 +251,10 @@ class ImmichApiService(
 
     /** Fetches the assets of one month, newest first. [timeBucket] comes from [getTimeBuckets]. */
     suspend fun getTimeBucket(timeBucket: String, query: TimelineQuery): TimeBucketAssetsDto {
-        val url = requireBaseUrl(null)
-        val token = requireAccessToken(null)
+        val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
-            client.get(getFullUrl(url, "timeline/bucket")) {
-                bearerAuth(token)
+            client.get(getFullUrl(creds.serverUrl, "timeline/bucket")) {
+                bearerAuth(creds.accessToken)
                 timelineFilters(query)
                 // Buckets are listed as dates, but this endpoint documents a full timestamp.
                 parameter("timeBucket", if ('T' in timeBucket) timeBucket else "${timeBucket}T00:00:00.000Z")
@@ -266,8 +296,16 @@ class ImmichApiService(
 
     companion object {
         const val PEOPLE_PAGE_SIZE = 500
+        const val MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024
         private const val MAX_PEOPLE_PAGES = 100
         private val AuthOriginKey = AttributeKey<String>("ImmichAuthOrigin")
+
+        private fun Url.hasSameOrigin(other: Url): Boolean =
+            protocol.name.equals(other.protocol.name, ignoreCase = true) &&
+                host.equals(other.host, ignoreCase = true) &&
+                effectivePort() == other.effectivePort()
+
+        private fun Url.effectivePort(): Int = specifiedPort.takeIf { it != 0 } ?: protocol.defaultPort
 
         fun createDefaultClient(okHttpClient: OkHttpClient = OkHttpClient()) = HttpClient(OkHttp) {
             expectSuccess = true

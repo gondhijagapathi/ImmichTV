@@ -17,6 +17,7 @@ import com.jagapathi.immichtv.data.PreferenceRepository
 import com.jagapathi.immichtv.ui.navigation.Auth
 import com.jagapathi.immichtv.ui.navigation.Main
 import com.jagapathi.immichtv.ui.navigation.NavGraph
+import com.jagapathi.immichtv.ui.navigation.Profiles
 import com.jagapathi.immichtv.ui.theme.ImmichTVTheme
 
 import dagger.hilt.android.AndroidEntryPoint
@@ -37,8 +38,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by repository.settings.collectAsStateWithLifecycle()
             val loadedSettings = settings ?: return@setContent
-            // Decided once: later logins and logouts navigate explicitly.
-            val startDestination = remember { if (loadedSettings.activeProfile != null) Main else Auth }
+            // Decided once: later logins, profile switches, and logouts navigate explicitly.
+            // Open directly when a single unlocked profile is active; otherwise show the picker.
+            val startDestination: Any = remember {
+                val active = loadedSettings.activeProfile
+                when {
+                    loadedSettings.profiles.isEmpty() -> Auth()
+                    loadedSettings.profiles.size == 1 && active != null && !active.hasPin -> Main(active.id)
+                    else -> Profiles
+                }
+            }
 
             ImmichTVTheme(appTheme = loadedSettings.theme) {
                 Surface(modifier = Modifier.fillMaxSize()) {

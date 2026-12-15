@@ -14,14 +14,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
 import androidx.tv.material3.*
-import coil3.compose.AsyncImage
 import com.jagapathi.immichtv.R
+import com.jagapathi.immichtv.ui.components.ProfileAvatar
+import java.io.File
 
 enum class MainNavItem(@StringRes val titleRes: Int, @DrawableRes val iconRes: Int) {
     Home(R.string.nav_home, R.drawable.ic_home),
@@ -56,9 +58,17 @@ fun TopNavigationBar(
     selectedItem: MainNavItem,
     onItemSelected: (MainNavItem) -> Unit,
     onSettingsClick: () -> Unit,
-    onProfileClick: () -> Unit,
+    onSwitchProfileClick: () -> Unit,
+    onAddProfileClick: () -> Unit,
+    onSignOutClick: () -> Unit,
+    showSwitchProfile: Boolean,
     tabFocusRequesters: Map<MainNavItem, FocusRequester>,
     modifier: Modifier = Modifier,
+    profileId: String? = null,
+    profileName: String? = null,
+    profileEmail: String? = null,
+    profileAvatarFile: File? = null,
+    profileAvatarVersion: Long = 0L,
     profilePictureUrl: String? = null
 ) {
     // Tabs switch content on focus, so focusing anything but the selected tab would change it,
@@ -103,7 +113,15 @@ fun TopNavigationBar(
 
             UtilityActions(
                 onSettingsClick = onSettingsClick,
-                onProfileClick = onProfileClick,
+                onSwitchProfileClick = onSwitchProfileClick,
+                onAddProfileClick = onAddProfileClick,
+                onSignOutClick = onSignOutClick,
+                showSwitchProfile = showSwitchProfile,
+                profileId = profileId,
+                profileName = profileName,
+                profileEmail = profileEmail,
+                profileAvatarFile = profileAvatarFile,
+                profileAvatarVersion = profileAvatarVersion,
                 profilePictureUrl = profilePictureUrl
             )
         }
@@ -181,8 +199,16 @@ private fun TabContent(item: MainNavItem) {
 @Composable
 private fun UtilityActions(
     onSettingsClick: () -> Unit,
-    onProfileClick: () -> Unit,
+    onSwitchProfileClick: () -> Unit,
+    onAddProfileClick: () -> Unit,
+    onSignOutClick: () -> Unit,
+    showSwitchProfile: Boolean,
     modifier: Modifier = Modifier,
+    profileId: String? = null,
+    profileName: String? = null,
+    profileEmail: String? = null,
+    profileAvatarFile: File? = null,
+    profileAvatarVersion: Long = 0L,
     profilePictureUrl: String? = null
 ) {
     var showProfileMenu by remember { mutableStateOf(false) }
@@ -228,71 +254,131 @@ private fun UtilityActions(
                         focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface
                     )
                 ) {
-                    // Layer a tinted Icon underneath so it follows LocalContentColor across themes and focus.
-                    Box(
-                        modifier = Modifier
-                            .size(TopBarDefaults.ProfileIconSize)
-                            .clip(CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_account_circle),
-                            contentDescription = if (profilePictureUrl == null) stringResource(R.string.profile) else null,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (profilePictureUrl != null) {
-                            AsyncImage(
-                                model = profilePictureUrl,
-                                contentDescription = stringResource(R.string.profile),
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-                    }
+                    ProfileAvatar(
+                        profileId = profileId,
+                        name = profileName,
+                        avatarFile = profileAvatarFile,
+                        avatarVersion = profileAvatarVersion,
+                        fallbackUrl = profilePictureUrl,
+                        contentDescription = stringResource(R.string.profile),
+                        initialsStyle = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.size(TopBarDefaults.ProfileIconSize)
+                    )
                 }
 
                 DropdownMenu(
                     expanded = showProfileMenu,
                     onDismissRequest = { showProfileMenu = false },
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                    shape = RoundedCornerShape(16.dp)
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.widthIn(min = 220.dp, max = 300.dp)
                 ) {
-                    Surface(
+                    val firstItemFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) {
+                        runCatching { firstItemFocus.requestFocus() }
+                    }
+
+                    if (!profileName.isNullOrBlank()) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = profileName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val email = profileEmail?.takeIf { it.isNotBlank() && !it.equals(profileName, ignoreCase = true) }
+                            if (email != null) {
+                                Text(
+                                    text = email,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.borderVariant
+                        )
+                    }
+
+                    if (showSwitchProfile) {
+                        ProfileMenuItem(
+                            iconRes = R.drawable.ic_swap_horiz,
+                            label = stringResource(R.string.switch_profile),
+                            onClick = {
+                                showProfileMenu = false
+                                onSwitchProfileClick()
+                            },
+                            modifier = Modifier.focusRequester(firstItemFocus)
+                        )
+                    }
+
+                    ProfileMenuItem(
+                        iconRes = R.drawable.ic_person_add,
+                        label = stringResource(R.string.add_profile),
                         onClick = {
                             showProfileMenu = false
-                            onProfileClick()
+                            onAddProfileClick()
                         },
-                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = Color.Transparent,
-                            focusedContainerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            focusedContentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                            .fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Start
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_logout),
-                                contentDescription = null,
-                                modifier = Modifier.size(TopBarDefaults.IconSize)
-                            )
-                            Spacer(modifier = Modifier.width(TopBarDefaults.TabItemSpacing))
-                            Text(
-                                text = stringResource(R.string.sign_out),
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                        modifier = if (!showSwitchProfile) Modifier.focusRequester(firstItemFocus) else Modifier
+                    )
+
+                    ProfileMenuItem(
+                        iconRes = R.drawable.ic_logout,
+                        label = stringResource(R.string.sign_out),
+                        onClick = {
+                            showProfileMenu = false
+                            onSignOutClick()
                         }
-                    }
+                    )
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun ProfileMenuItem(
+    @DrawableRes iconRes: Int,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            focusedContainerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            focusedContentColor = MaterialTheme.colorScheme.onPrimary
+        ),
+        modifier = modifier
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Start
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                modifier = Modifier.size(TopBarDefaults.IconSize)
+            )
+            Spacer(modifier = Modifier.width(TopBarDefaults.TabItemSpacing))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge
+            )
         }
     }
 }

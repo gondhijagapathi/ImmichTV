@@ -8,21 +8,33 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
+import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.ui.albums.AlbumScreen
 import com.jagapathi.immichtv.ui.auth.AuthScreen
 import com.jagapathi.immichtv.ui.auth.AuthViewModel
 import com.jagapathi.immichtv.ui.main.MainScreen
 import com.jagapathi.immichtv.ui.main.MainViewModel
 import com.jagapathi.immichtv.ui.people.PersonScreen
+import com.jagapathi.immichtv.ui.profiles.ProfilesScreen
+import com.jagapathi.immichtv.ui.profiles.ProfilesViewModel
 import com.jagapathi.immichtv.ui.settings.SettingsScreen
 import com.jagapathi.immichtv.ui.settings.SettingsViewModel
 import kotlinx.serialization.Serializable
 
 @Serializable
-data object Auth
+data class Auth(
+    val prefillServerUrl: String? = null,
+    val prefillEmail: String? = null,
+    val resetPinProfileId: String? = null,
+    val resetPinForName: String? = null
+)
 
 @Serializable
-data object Main
+data object Profiles
+
+/** Keyed by [profileId] so switching profiles creates fresh tab state and ViewModels. */
+@Serializable
+data class Main(val profileId: String)
 
 @Serializable
 data object Settings
@@ -38,23 +50,58 @@ fun NavGraph(
     navController: NavHostController,
     startDestination: Any
 ) {
+    fun replaceRoot(destination: Any) {
+        navController.navigate(destination) {
+            popUpTo(navController.graph.id) { inclusive = true }
+        }
+    }
+
+    fun openForgotPin(entry: NavBackStackEntry, profile: UserProfile) {
+        if (!entry.isResumed()) return
+        navController.navigate(
+            Auth(
+                prefillServerUrl = profile.credentials.serverUrl,
+                prefillEmail = profile.email,
+                resetPinProfileId = profile.id,
+                resetPinForName = profile.name
+            )
+        )
+    }
+
     NavHost(
         navController = navController,
         startDestination = startDestination
     ) {
-        composable<Auth> {
-            val authViewModel: AuthViewModel = hiltViewModel()
+        composable<Auth> { entry ->
+            val route = entry.toRoute<Auth>()
+            val authViewModel = hiltViewModel<AuthViewModel, AuthViewModel.Factory> { factory ->
+                factory.create(route)
+            }
 
             AuthScreen(
                 viewModel = authViewModel,
-                onLoginSuccess = {
-                    navController.navigate(Main) {
-                        popUpTo(Auth) { inclusive = true }
-                    }
-                }
+                onLoginSuccess = { profileId -> replaceRoot(Main(profileId)) }
             )
         }
-        
+
+        composable<Profiles> { entry ->
+            val profilesViewModel: ProfilesViewModel = hiltViewModel()
+
+            ProfilesScreen(
+                viewModel = profilesViewModel,
+                onOpenProfile = { profileId -> replaceRoot(Main(profileId)) },
+                onAddProfile = { serverUrl ->
+                    if (entry.isResumed()) navController.navigate(Auth(prefillServerUrl = serverUrl))
+                },
+                onForgotPin = { profile -> openForgotPin(entry, profile) },
+                onActiveProfileRemoved = {
+                    // Drop any prior Main screen for the deleted profile so Back can't return to it.
+                    if (navController.previousBackStackEntry != null) replaceRoot(Profiles)
+                },
+                onAllProfilesRemoved = { replaceRoot(Auth()) }
+            )
+        }
+
         composable<Main> { entry ->
             val mainViewModel: MainViewModel = hiltViewModel()
 
@@ -63,24 +110,29 @@ fun NavGraph(
                 onNavigateToSettings = {
                     if (entry.isResumed()) navController.navigate(Settings)
                 },
+                onSwitchProfile = {
+                    if (entry.isResumed()) navController.navigate(Profiles)
+                },
+                onAddProfile = { serverUrl ->
+                    if (entry.isResumed()) navController.navigate(Auth(prefillServerUrl = serverUrl))
+                },
                 onOpenAlbum = { albumId ->
                     if (entry.isResumed()) navController.navigate(Album(albumId))
                 },
                 onOpenPerson = { personId ->
                     if (entry.isResumed()) navController.navigate(Person(personId))
                 },
-                onLogoutSuccess = {
-                    navController.navigate(Auth) {
-                        popUpTo(Main) { inclusive = true }
-                    }
+                onLogoutSuccess = { hasRemainingProfiles ->
+                    replaceRoot(if (hasRemainingProfiles) Profiles else Auth())
                 }
             )
         }
-        
+
         composable<Settings> { entry ->
             val settingsViewModel: SettingsViewModel = hiltViewModel()
             SettingsScreen(
                 viewModel = settingsViewModel,
+                onForgotPin = { profile -> openForgotPin(entry, profile) },
                 onBackClick = {
                     if (entry.isResumed()) navController.popBackStack()
                 }

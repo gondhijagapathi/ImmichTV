@@ -2,65 +2,157 @@ package com.jagapathi.immichtv.data
 
 import android.util.Log
 import androidx.datastore.core.DataStore
+import com.jagapathi.immichtv.model.ImmichCredentials
+import com.jagapathi.immichtv.model.ProfilePin
 import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.network.ImmichApiConfig
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 
 class PreferenceRepository(
     private val dataStore: DataStore<AppSettings>,
-    private val scope: CoroutineScope
+    scope: CoroutineScope
 ) : ImmichApiConfig {
 
+    private val stateLock = Any()
+    private val writeMutex = Mutex()
+
+    private val _settings = MutableStateFlow<AppSettings?>(null)
+
     /** The stored settings, or null until they have been read from disk. */
-    val settings: StateFlow<AppSettings?> = dataStore.data
-        .catch { e ->
-            if (e !is IOException) throw e
-            Log.e(TAG, "Couldn't read settings", e)
-            emit(AppSettings())
-        }
-        .stateIn(scope, SharingStarted.Eagerly, null)
+    val settings: StateFlow<AppSettings?> = _settings.asStateFlow()
 
-    val activeProfile: StateFlow<UserProfile?> = settings.mapState { it?.activeProfile }
+    private val _profiles = MutableStateFlow<List<UserProfile>>(emptyList())
+    val profiles: StateFlow<List<UserProfile>> = _profiles.asStateFlow()
 
-    val theme: StateFlow<AppTheme> = settings.mapState { it?.theme ?: AppTheme.System }
+    private val _activeProfile = MutableStateFlow<UserProfile?>(null)
+    val activeProfile: StateFlow<UserProfile?> = _activeProfile.asStateFlow()
 
-    override val baseUrl: String?
-        get() = settings.value?.activeProfile?.credentials?.serverUrl
+    private val _theme = MutableStateFlow(AppTheme.System)
+    val theme: StateFlow<AppTheme> = _theme.asStateFlow()
 
-    override val accessToken: String?
-        get() = settings.value?.activeProfile?.credentials?.accessToken
-
-    suspend fun getAllProfiles(): List<UserProfile> = dataStore.data.first().profiles
-
-    /** Adds or updates [profile]. It becomes active when [setActive] is true or no other profile is. */
-    suspend fun saveProfile(profile: UserProfile, setActive: Boolean = false) {
-        dataStore.updateData { settings ->
-            val exists = settings.profiles.any { it.id == profile.id }
-            settings.copy(
-                profiles = if (exists) {
-                    settings.profiles.map { if (it.id == profile.id) profile else it }
-                } else {
-                    settings.profiles + profile
-                },
-                activeProfileId = if (setActive) profile.id else settings.activeProfile?.id ?: profile.id
-            )
+    init {
+        scope.launch {
+            val initial = try {
+                dataStore.data.first()
+            } catch (e: IOException) {
+                Log.e(TAG, "Couldn't read settings", e)
+                AppSettings()
+            }
+            publish(initial, onlyIfUninitialized = true)
         }
     }
 
-    suspend fun setActiveProfile(profileId: String) {
-        dataStore.updateData { settings ->
+    override val credentials: ImmichCredentials?
+        get() = _settings.value?.activeProfile?.credentials
+
+    override val baseUrl: String?
+        get() = credentials?.serverUrl
+
+    override val accessToken: String?
+        get() = credentials?.accessToken
+
+    suspend fun getAllProfiles(): List<UserProfile> = dataStore.data.first().profiles
+
+    fun findProfile(profileId: String): UserProfile? = _profiles.value.find { it.id == profileId }
+
+    /**
+     * Adds or updates [profile] (matching either its [UserProfile.id] or the same server + Immich
+     * user ID so upgraded legacy profiles are updated in place). It becomes active when [setActive]
+     * is true, when it replaces the active profile, or when no other profile is active.
+     *
+     * Returns the previous profile entry if one was replaced, or null when a new entry was added.
+     */
+    suspend fun saveProfile(
+        profile: UserProfile,
+        setActive: Boolean = false,
+        preserveExistingPin: Boolean = true
+    ): UserProfile? {
+        var replaced: UserProfile? = null
+        updateSettings { settings ->
+            val existing = settings.profiles.find {
+                it.id == profile.id || it.matchesAccount(profile.credentials.serverUrl, profile.immichUserId)
+            }
+            replaced = existing
+            val merged = if (existing != null && preserveExistingPin && profile.pinHash == null) {
+                profile.copy(pinHash = existing.pinHash)
+            } else {
+                profile
+            }
+            val updatedProfiles = if (existing != null) {
+                settings.profiles.map { if (it.id == existing.id) merged else it }
+            } else {
+                settings.profiles + merged
+            }
+            val nextActiveId = when {
+                setActive -> merged.id
+                existing != null && settings.activeProfileId == existing.id -> merged.id
+                else -> settings.activeProfile?.id ?: merged.id
+            }
+            settings.copy(profiles = updatedProfiles, activeProfileId = nextActiveId)
+        }
+        return replaced
+    }
+
+    /**
+     * Updates a profile's metadata only if it still exists with [expectedAccessToken], so a
+     * background refresh can never resurrect a signed-out profile or overwrite a newer login.
+     */
+    suspend fun updateProfileIfSameToken(
+        profileId: String,
+        expectedAccessToken: String,
+        transform: (UserProfile) -> UserProfile
+    ): UserProfile? {
+        var updatedProfile: UserProfile? = null
+        updateSettings { settings ->
+            val current = settings.profiles.find { it.id == profileId }
+            if (current == null || current.credentials.accessToken != expectedAccessToken) {
+                return@updateSettings settings
+            }
+            val next = transform(current)
+            updatedProfile = next
+            if (next == current) return@updateSettings settings
+            settings.copy(profiles = settings.profiles.map { if (it.id == profileId) next else it })
+        }
+        return updatedProfile
+    }
+
+    suspend fun setActiveProfile(profileId: String): Boolean {
+        var activated = false
+        updateSettings { settings ->
             if (settings.profiles.any { it.id == profileId }) {
+                activated = true
                 settings.copy(activeProfileId = profileId)
             } else {
                 settings
             }
         }
+        return activated
+    }
+
+    suspend fun setProfilePin(profileId: String, pin: ProfilePin?): Boolean {
+        var updated = false
+        updateSettings { settings ->
+            if (settings.profiles.none { it.id == profileId }) return@updateSettings settings
+            updated = true
+            settings.copy(
+                profiles = settings.profiles.map {
+                    if (it.id == profileId) it.copy(pinHash = pin) else it
+                }
+            )
+        }
+        return updated
     }
 
     suspend fun deleteProfile(profileId: String) {
-        dataStore.updateData { settings ->
+        updateSettings { settings ->
             settings.copy(
                 profiles = settings.profiles.filterNot { it.id == profileId },
                 activeProfileId = settings.activeProfileId.takeIf { it != profileId }
@@ -69,8 +161,8 @@ class PreferenceRepository(
     }
 
     suspend fun clearCredentials() {
-        dataStore.updateData { settings ->
-            val activeId = settings.activeProfileId ?: return@updateData settings
+        updateSettings { settings ->
+            val activeId = settings.activeProfileId ?: return@updateSettings settings
             settings.copy(
                 profiles = settings.profiles.filterNot { it.id == activeId },
                 activeProfileId = null
@@ -79,11 +171,26 @@ class PreferenceRepository(
     }
 
     suspend fun setTheme(theme: AppTheme) {
-        dataStore.updateData { it.copy(theme = theme) }
+        updateSettings { it.copy(theme = theme) }
     }
 
-    private fun <T> StateFlow<AppSettings?>.mapState(transform: (AppSettings?) -> T): StateFlow<T> =
-        map(transform).stateIn(scope, SharingStarted.Eagerly, transform(value))
+    private suspend fun updateSettings(transform: (AppSettings) -> AppSettings): AppSettings =
+        writeMutex.withLock {
+            val updated = dataStore.updateData(transform)
+            // Publish synchronously before returning so callers immediately see the new state/credentials.
+            publish(updated)
+            updated
+        }
+
+    private fun publish(newSettings: AppSettings, onlyIfUninitialized: Boolean = false) {
+        synchronized(stateLock) {
+            if (onlyIfUninitialized && _settings.value != null) return
+            _settings.value = newSettings
+            _profiles.value = newSettings.profiles
+            _activeProfile.value = newSettings.activeProfile
+            _theme.value = newSettings.theme
+        }
+    }
 
     private companion object {
         const val TAG = "PreferenceRepository"

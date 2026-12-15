@@ -13,8 +13,9 @@ import okhttp3.Response
 class AuthInterceptor(private val config: ImmichApiConfig) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val token = config.accessToken
-        val server = config.baseUrl?.trim()?.toHttpUrlOrNull()
+        val credentials = config.credentials
+        val token = credentials?.accessToken
+        val server = credentials?.serverUrl?.trim()?.toHttpUrlOrNull()
 
         if (server == null || !request.url.hasSameOrigin(server)) {
             if (request.header(AUTHORIZATION_HEADER) == null) return chain.proceed(request)

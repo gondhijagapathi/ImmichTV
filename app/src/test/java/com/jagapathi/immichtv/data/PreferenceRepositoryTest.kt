@@ -3,6 +3,7 @@ package com.jagapathi.immichtv.data
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.jagapathi.immichtv.model.ImmichCredentials
+import com.jagapathi.immichtv.model.ProfilePin
 import com.jagapathi.immichtv.model.UserProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -191,5 +192,82 @@ class PreferenceRepositoryTest {
         val restarted = restart()
         assertEquals(AppSettings(), restarted.settings.await { it != null })
         assertNull(restarted.activeProfile.value)
+    }
+
+    @Test
+    fun `writes publish profiles and activeProfile synchronously and separate servers with same userId`() = runBlocking {
+        val s1 = UserProfile(UserProfile.idFor("https://a.example.com", "same"), "Alice", null, ImmichCredentials("https://a.example.com", "t1"), userId = "same")
+        val s2 = UserProfile(UserProfile.idFor("https://b.example.com", "same"), "Alice Backup", null, ImmichCredentials("https://b.example.com", "t2"), userId = "same")
+
+        repository.saveProfile(s1, setActive = true)
+        assertEquals(listOf(s1), repository.profiles.value)
+        assertEquals(s1, repository.activeProfile.value)
+        assertEquals(ImmichCredentials("https://a.example.com", "t1"), repository.credentials)
+
+        repository.saveProfile(s2, setActive = true)
+        assertEquals(2, repository.profiles.value.size)
+        assertEquals(s2.id, repository.activeProfile.value?.id)
+        assertEquals("t2", repository.accessToken)
+    }
+
+    @Test
+    fun `re-saving upgrades legacy profile ID and preserves or clears PIN`() = runBlocking {
+        val pin = ProfilePin.create("4321", iterations = 100)
+        val legacy = UserProfile(
+            id = "u1",
+            name = "Asha",
+            profilePictureUrl = null,
+            credentials = ImmichCredentials("https://photos.example.com/", "old-token"),
+            pinHash = pin
+        )
+        repository.saveProfile(legacy, setActive = true)
+
+        val scoped = UserProfile(
+            id = UserProfile.idFor("https://photos.example.com", "u1"),
+            name = "Asha Updated",
+            profilePictureUrl = null,
+            credentials = ImmichCredentials("https://photos.example.com", "new-token"),
+            email = "asha@example.com",
+            userId = "u1"
+        )
+        val replaced = repository.saveProfile(scoped, setActive = true, preserveExistingPin = true)
+        assertEquals(legacy, replaced)
+        assertEquals(1, repository.profiles.value.size)
+        assertEquals(scoped.id, repository.activeProfile.value?.id)
+        assertTrue(repository.activeProfile.value!!.pinHash!!.verify("4321"))
+
+        repository.saveProfile(scoped.copy(credentials = ImmichCredentials("https://photos.example.com", "tok-3")), setActive = true, preserveExistingPin = false)
+        assertNull(repository.activeProfile.value?.pinHash)
+    }
+
+    @Test
+    fun `updateProfileIfSameToken never resurrects removed profiles or overwrites newer tokens`() = runBlocking {
+        val p1 = UserProfile("id1", "Old", null, ImmichCredentials("https://a.example.com", "tok1"))
+        repository.saveProfile(p1, setActive = true)
+
+        assertNull(repository.updateProfileIfSameToken("id1", "wrong-tok") { it.copy(name = "Bad") })
+        assertEquals("Old", repository.activeProfile.value?.name)
+
+        repository.updateProfileIfSameToken("id1", "tok1") { it.copy(name = "New") }
+        assertEquals("New", repository.activeProfile.value?.name)
+
+        repository.deleteProfile("id1")
+        assertNull(repository.updateProfileIfSameToken("id1", "tok1") { it.copy(name = "Zombie") })
+        assertTrue(repository.profiles.value.isEmpty())
+    }
+
+    @Test
+    fun `settings written before multi-profile fields deserialize cleanly`() = runBlocking {
+        val priorJson = """{"profiles":[{"id":"u1","name":"User","profilePictureUrl":null,""" +
+            """"credentials":{"serverUrl":"http://immich.local","accessToken":"tok-1"}}],""" +
+            """"activeProfileId":"u1","theme":"Dark"}"""
+        settingsFile.writeBytes(AesGcmCipher(keyProvider = { key }).encrypt(priorJson.encodeToByteArray()))
+
+        val restarted = restart()
+        val profile = restarted.activeProfile.await { it != null }!!
+        assertEquals("u1", profile.id)
+        assertEquals("u1", profile.immichUserId)
+        assertNull(profile.email)
+        assertFalse(profile.hasPin)
     }
 }

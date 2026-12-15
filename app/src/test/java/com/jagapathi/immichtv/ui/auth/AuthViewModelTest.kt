@@ -1,13 +1,17 @@
 package com.jagapathi.immichtv.ui.auth
 
+import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.testing.FakeImmich
 import com.jagapathi.immichtv.testing.await
 import com.jagapathi.immichtv.testing.respondJson
+import com.jagapathi.immichtv.ui.navigation.Auth
 import io.ktor.client.engine.mock.MockRequestHandleScope
+import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -20,10 +24,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AuthViewModelTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private lateinit var immich: FakeImmich
 
@@ -38,11 +47,13 @@ class AuthViewModelTest {
     }
 
     private fun viewModel(
+        route: Auth = Auth(),
+        withExistingProfile: Boolean = false,
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = { error("Unexpected request") }
     ): AuthViewModel = runBlocking {
         immich = FakeImmich(handler)
-        immich.repository.clearCredentials()
-        AuthViewModel(immich.repository, immich.apiService)
+        if (!withExistingProfile) immich.repository.clearCredentials()
+        AuthViewModel(route, immich.sessionManager(tempFolder.newFolder()))
     }
 
     @Test
@@ -82,6 +93,11 @@ class AuthViewModelTest {
                             "profileImagePath": "profile.jpg", "profileChangedAt": "2026-01-02T03:04:05Z"}"""
                     )
                 }
+                "/api/users/u42/profile-image" -> respond(
+                    byteArrayOf(1, 2, 3),
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "image/jpeg")
+                )
                 else -> error("Unexpected ${request.url}")
             }
         }
@@ -91,11 +107,14 @@ class AuthViewModelTest {
         vm.onPasswordChange("s3cr3t")
         vm.login()
 
-        vm.loginSuccessEvent.await { it }
+        val expectedId = UserProfile.idFor("https://photos.example.com", "u42")
+        assertEquals(expectedId, vm.loginSuccessProfileId.await { it != null })
         assertEquals("", vm.password.value)
         assertFalse(vm.isLoading.value)
-        val saved = immich.repository.activeProfile.await { it?.id == "u42" }!!
+        val saved = immich.repository.activeProfile.await { it?.id == expectedId }!!
+        assertEquals("u42", saved.immichUserId)
         assertEquals("Asha", saved.name)
+        assertEquals("a@b.c", saved.email)
         assertEquals("https://photos.example.com", saved.credentials.serverUrl)
         assertEquals("tok-123", saved.credentials.accessToken)
         assertEquals(
@@ -119,8 +138,32 @@ class AuthViewModelTest {
         vm.onPasswordChange("pw")
         vm.login()
 
-        vm.loginSuccessEvent.await { it }
-        assertNull(immich.repository.activeProfile.await { it?.id == "u1" }?.profilePictureUrl)
+        vm.loginSuccessProfileId.await { it != null }
+        assertNull(immich.repository.activeProfile.value?.profilePictureUrl)
+    }
+
+    @Test
+    fun `prefills route args and leaves active profile untouched when add-profile login fails`() = runBlocking {
+        val vm = viewModel(
+            route = Auth(
+                prefillServerUrl = "http://immich.local",
+                prefillEmail = "second@example.com"
+            ),
+            withExistingProfile = true
+        ) {
+            respondJson("""{"message": "Incorrect email or password"}""", HttpStatusCode.Unauthorized)
+        }
+
+        assertTrue(vm.isAddingProfile)
+        assertEquals("http://immich.local", vm.serverUrl.value)
+        assertEquals("second@example.com", vm.email.value)
+
+        vm.onPasswordChange("wrong")
+        vm.login()
+
+        assertEquals("Incorrect email or password.", vm.errorMessage.await { it != null })
+        assertNull(vm.loginSuccessProfileId.value)
+        assertEquals(immich.profile.id, immich.repository.activeProfile.value?.id)
     }
 
     @Test
@@ -136,6 +179,9 @@ class AuthViewModelTest {
 
         body = """{"message": "Password login has been disabled"}"""
         vm.login()
-        assertEquals("Password login is disabled on this server.", vm.errorMessage.await { it != "Incorrect email or password." && it != null })
+        assertEquals(
+            "Password login is disabled on this server.",
+            vm.errorMessage.await { it != "Incorrect email or password." && it != null }
+        )
     }
 }

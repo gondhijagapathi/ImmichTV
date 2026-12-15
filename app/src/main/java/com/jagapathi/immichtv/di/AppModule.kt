@@ -2,6 +2,7 @@ package com.jagapathi.immichtv.di
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
@@ -20,8 +21,11 @@ import com.jagapathi.immichtv.data.AesGcmCipher
 import com.jagapathi.immichtv.data.AppSettings
 import com.jagapathi.immichtv.data.AppSettingsSerializer
 import com.jagapathi.immichtv.data.PreferenceRepository
+import com.jagapathi.immichtv.data.ProfileAvatarStore
+import com.jagapathi.immichtv.data.ProfileSessionManager
 import com.jagapathi.immichtv.network.AuthInterceptor
 import com.jagapathi.immichtv.network.ImmichApiService
+import com.jagapathi.immichtv.ui.timeline.clearThumbHashCache
 import com.jagapathi.immichtv.ui.video.VideoPlayerFactory
 import dagger.Module
 import dagger.Provides
@@ -31,8 +35,11 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
+import javax.inject.Provider
 import javax.inject.Singleton
 
 @Module
@@ -64,6 +71,33 @@ object AppModule {
     ): PreferenceRepository {
         return PreferenceRepository(dataStore, CoroutineScope(SupervisorJob() + Dispatchers.Default))
     }
+
+    @Provides
+    @Singleton
+    fun provideProfileAvatarStore(
+        @ApplicationContext context: Context
+    ): ProfileAvatarStore = ProfileAvatarStore(File(context.filesDir, AVATARS_DIR_NAME))
+
+    @Provides
+    @Singleton
+    fun provideProfileSessionManager(
+        repository: PreferenceRepository,
+        apiService: ImmichApiService,
+        avatarStore: ProfileAvatarStore,
+        imageLoader: Provider<ImageLoader>
+    ): ProfileSessionManager = ProfileSessionManager(
+        repository = repository,
+        apiService = apiService,
+        avatarStore = avatarStore,
+        clearMediaCaches = {
+            clearThumbHashCache()
+            // Remove cached photos from memory and disk so they don't linger on a shared TV.
+            val loader = imageLoader.get()
+            loader.memoryCache?.clear()
+            withContext(Dispatchers.IO) { loader.diskCache?.clear() }
+        },
+        clockMillis = SystemClock::elapsedRealtime
+    )
 
     /** Shared by the API client and image loading so they reuse one connection pool. */
     @Provides
@@ -134,6 +168,7 @@ object AppModule {
     }
 
     private const val SETTINGS_FILE_NAME = "app_settings"
+    private const val AVATARS_DIR_NAME = "avatars"
     private const val SETTINGS_KEY_ALIAS = "app_settings_key"
     private const val CONNECT_TIMEOUT_SECONDS = 15L
     private const val API_READ_TIMEOUT_SECONDS = 30L
