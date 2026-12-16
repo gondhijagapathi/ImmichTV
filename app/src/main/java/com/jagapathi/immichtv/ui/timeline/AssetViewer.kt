@@ -163,10 +163,14 @@ internal fun AssetViewer(
         var focusControls by remember { mutableStateOf(false) }
         var lastSeekAt by remember { mutableLongStateOf(0L) }
 
-        LaunchedEffect(Unit) { focusRequester.requestFocus() }
-        // Take focus back when the video controls go away, so the keys keep working.
+        LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+        // Take focus back when the video controls go away, so the keys keep working, and drop
+        // any unconsumed request to focus controls so it doesn't fire on a later video.
         LaunchedEffect(isVideo, showDetails) {
-            if (!isVideo || !showDetails) focusRequester.requestFocus()
+            if (!isVideo || !showDetails) {
+                focusControls = false
+                runCatching { focusRequester.requestFocus() }
+            }
         }
         BackHandler(enabled = controlsFocused) { showDetails = false }
         KeepScreenOn(isVideo && player != null && !showPlay)
@@ -188,8 +192,14 @@ internal fun AssetViewer(
                     if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                     val action = viewerActionFor(event.key, isVideo, controlsFocused) ?: return@onKeyEvent false
                     when (action) {
-                        ViewerAction.Previous -> previous?.let(::show)
-                        ViewerAction.Next -> next?.let(::show)
+                        ViewerAction.Previous -> previous?.let {
+                            focusControls = false
+                            show(it)
+                        }
+                        ViewerAction.Next -> next?.let {
+                            focusControls = false
+                            show(it)
+                        }
                         ViewerAction.ToggleDetails -> if (!isVideo && imageFailed && event.key.isConfirmKey()) {
                             imageFailed = false
                             imageReloadKey++
@@ -224,7 +234,7 @@ internal fun AssetViewer(
                             focusControls = true
                             detailsShownAt++
                         }
-                        ViewerAction.LeaveControls -> focusRequester.requestFocus()
+                        ViewerAction.LeaveControls -> runCatching { focusRequester.requestFocus() }
                     }
                     true
                 }
@@ -285,8 +295,14 @@ internal fun AssetViewer(
                                 knownDuration = asset.duration,
                                 hasPrevious = previous != null,
                                 hasNext = next != null,
-                                onPrevious = { previous?.let(::show) },
-                                onNext = { next?.let(::show) },
+                                onPrevious = {
+                                    focusControls = false
+                                    previous?.let(::show)
+                                },
+                                onNext = {
+                                    focusControls = false
+                                    next?.let(::show)
+                                },
                                 requestFocus = focusControls,
                                 onFocusRequested = { focusControls = false },
                                 modifier = Modifier
@@ -400,6 +416,7 @@ private fun PreloadNeighbours(
     val next = layout.positionAfter(position)
     val nextTwo = next?.let(layout::positionAfter)
     val previous = layout.positionBefore(position)
+    val currentUrl = layout.assetAt(position)?.let { previewUrl(it.id) }
     val neighbours = listOfNotNull(next, previous, nextTwo)
     // Include each position so stepping between two unloaded months still triggers onLoadMonth.
     val neighbourKeys = neighbours.map { it to layout.assetAt(it)?.id }
@@ -410,7 +427,7 @@ private fun PreloadNeighbours(
             inFlight.clear()
         }
     }
-    LaunchedEffect(neighbourKeys, viewerSize, imageLoader) {
+    LaunchedEffect(neighbourKeys, currentUrl, viewerSize, imageLoader) {
         val desired = HashSet<String>(neighbours.size)
         val cache = imageLoader.memoryCache
         for (neighbour in neighbours) {
@@ -425,7 +442,8 @@ private fun PreloadNeighbours(
         val iter = inFlight.entries.iterator()
         while (iter.hasNext()) {
             val entry = iter.next()
-            if (entry.key !in desired) {
+            // Don't abort an in-flight preload for the photo the user just stepped onto.
+            if (entry.value.isDisposed || (entry.key !in desired && entry.key != currentUrl)) {
                 entry.value.dispose()
                 iter.remove()
             }

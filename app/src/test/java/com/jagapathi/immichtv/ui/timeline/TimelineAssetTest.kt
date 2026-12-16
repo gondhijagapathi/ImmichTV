@@ -114,4 +114,22 @@ class TimelineAssetTest {
         assertEquals(LocalDateTime.of(2024, 5, 1, 10, 0, 0), parseUtcDateTime("2024-05-01T10:00:00.Z"))
         assertNull(parseUtcDateTime("2024-05-01T10:00:00Zextra"))
     }
+
+    @Test
+    fun `rejects non-finite, negative, and overflowing durations and offsets`() {
+        assertNull(parseDuration(JsonPrimitive("0:00:NaN")))
+        assertNull(parseDuration(JsonPrimitive("0:00:Infinity")))
+        assertNull(parseDuration(JsonPrimitive("1:00:-5")))
+        assertNull(parseDuration(JsonPrimitive("99999999999999999999:00:00")))
+        assertNull(parseDuration(JsonPrimitive(Double.NaN)))
+
+        val dto = TimeBucketAssetsDto(
+            id = listOf("nan", "huge"),
+            fileCreatedAt = listOf("2024-05-01T10:00:00Z", "2024-05-01T10:00:00Z"),
+            localOffsetHours = listOf(Double.NaN, 1e18)
+        )
+        val assets = dto.toTimelineAssets()
+        assertEquals(listOf("nan"), assets.map { it.id })
+        assertEquals(LocalDateTime.of(2024, 5, 1, 10, 0), assets[0].takenAt)
+    }
 }

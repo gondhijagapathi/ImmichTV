@@ -4,6 +4,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -28,7 +29,8 @@ class AesGcmCipher(
 
     fun encrypt(plaintext: ByteArray): ByteArray = try {
         encryptWith(getOrCreateKey(), plaintext)
-    } catch (e: InvalidKeyException) {
+    } catch (e: Exception) {
+        if (e !is InvalidKeyException && e !is UnrecoverableKeyException) throw e
         val reset = resetKey ?: throw e
         synchronized(keyLock) {
             cachedKey = null

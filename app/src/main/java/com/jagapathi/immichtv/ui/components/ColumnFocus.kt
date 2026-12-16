@@ -56,7 +56,10 @@ internal class ColumnFocus<K : Any>(
         // Rows just off screen are already composed, and the grid scrolls to the cell once it's
         // focused. Rows further away are left to Compose's search, which may pick another cell in
         // the row, but the column is still kept.
-        return cell?.requestFocus() ?: false
+        if (cell == null) return false
+        val focused = cell.requestFocus()
+        if (!focused) isMovingVertically = false
+        return focused
     }
 
     /** Called when a cell gains focus. */

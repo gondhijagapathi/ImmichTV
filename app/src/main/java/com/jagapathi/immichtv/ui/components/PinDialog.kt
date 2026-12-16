@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +45,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
@@ -81,22 +83,19 @@ fun PinEntryDialog(
     onDismiss: () -> Unit,
     onPinComplete: (String) -> Unit
 ) {
-    var pin by remember { mutableStateOf("") }
+    var pin by remember(errorVersion) { mutableStateOf("") }
     var remainingLockout by remember(lockoutSeconds, errorVersion) { mutableIntStateOf(lockoutSeconds) }
+    val currentOnLockoutExpired by rememberUpdatedState(onLockoutExpired)
     val firstDigitFocus = remember { FocusRequester() }
     val fallbackFocus = remember { FocusRequester() }
     val isLockedOut = remainingLockout > 0
     val keypadEnabled = !isBusy && !isLockedOut
 
-    LaunchedEffect(errorVersion) {
-        if (errorVersion > 0) pin = ""
-    }
-
     LaunchedEffect(remainingLockout) {
         if (remainingLockout > 0) {
             delay(1_000L)
             remainingLockout--
-            if (remainingLockout == 0) onLockoutExpired?.invoke()
+            if (remainingLockout == 0) currentOnLockoutExpired?.invoke()
         }
     }
 
@@ -116,9 +115,17 @@ fun PinEntryDialog(
         }
     }
 
-    fun removeLastDigit() {
+    fun clearPin(moveFocusToKeypad: Boolean) {
         if (!keypadEnabled || pin.isEmpty()) return
-        pin = pin.dropLast(1)
+        pin = ""
+        if (moveFocusToKeypad) runCatching { firstDigitFocus.requestFocus() }
+    }
+
+    fun removeLastDigit(moveFocusWhenEmpty: Boolean = false) {
+        if (!keypadEnabled || pin.isEmpty()) return
+        val next = pin.dropLast(1)
+        pin = next
+        if (moveFocusWhenEmpty && next.isEmpty()) runCatching { firstDigitFocus.requestFocus() }
     }
 
     val displayedError = when {
@@ -126,7 +133,10 @@ fun PinEntryDialog(
         else -> errorMessage
     }
 
-    Dialog(onDismissRequest = { if (!isBusy) onDismiss() }) {
+    Dialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        properties = DialogProperties(dismissOnBackPress = !isBusy, dismissOnClickOutside = !isBusy)
+    ) {
         Surface(
             modifier = Modifier
                 .width(380.dp)
@@ -135,7 +145,9 @@ fun PinEntryDialog(
                     val digit = event.key.toDigitOrNull()
                     when {
                         digit != null -> {
-                            if (event.type == KeyEventType.KeyDown) appendDigit(digit)
+                            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                appendDigit(digit)
+                            }
                             true
                         }
                         event.key == Key.Backspace || event.key == Key.Delete -> {
@@ -208,8 +220,8 @@ fun PinEntryDialog(
                     canErase = keypadEnabled && pin.isNotEmpty(),
                     firstDigitFocus = firstDigitFocus,
                     onDigit = ::appendDigit,
-                    onClear = { if (keypadEnabled) pin = "" },
-                    onBackspace = ::removeLastDigit
+                    onClear = { clearPin(moveFocusToKeypad = true) },
+                    onBackspace = { removeLastDigit(moveFocusWhenEmpty = true) }
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))

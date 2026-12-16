@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -154,7 +155,8 @@ class TimelineViewModel @AssistedInject constructor(
         for (index in range) {
             val month = loaded.months.getOrNull(index) ?: continue
             if (month.assets != null || monthLoads[index]?.isActive == true) continue
-            monthLoads[index] = viewModelScope.launch { loadMonth(index, month.bucket) }
+            val job = viewModelScope.launch { loadMonth(loaded.loadId, index, month.bucket) }
+            if (job.isActive) monthLoads[index] = job
         }
     }
 
@@ -167,24 +169,37 @@ class TimelineViewModel @AssistedInject constructor(
         for (index in toRetry) loadMonths(index..index)
     }
 
-    private suspend fun loadMonth(index: Int, bucket: String) {
+    private suspend fun loadMonth(loadId: Int, index: Int, bucket: String) {
+        val job = currentCoroutineContext()[Job]
         try {
             val dto = apiService.getTimeBucket(bucket, query)
             val assets = withContext(Dispatchers.Default) { dto.toTimelineAssets() }
+            var applied = false
             months.update { current ->
                 // Ignore the result if the timeline was reloaded meanwhile.
-                if (current !is Months.Loaded || current.months.getOrNull(index)?.bucket != bucket) return@update current
+                if (current !is Months.Loaded || current.loadId != loadId || current.months.getOrNull(index)?.bucket != bucket) {
+                    return@update current
+                }
+                applied = true
                 current.copy(months = current.months.toMutableList().also { it[index] = it[index].copy(assets = assets) })
             }
-            failedMonths.remove(index)
-            if (failedMonths.isEmpty()) _monthError.value = null
+            if (applied) {
+                failedMonths.remove(index)
+                if (failedMonths.isEmpty()) _monthError.value = null
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // The month stays unloaded so it can be retried via retryFailedMonths() or when scrolled back into view.
             Log.w(TAG, "Failed to load time bucket $bucket", e)
-            failedMonths.add(index)
-            _monthError.value = "Couldn't load some photos. ${e.toUserMessage()}"
+            if ((months.value as? Months.Loaded)?.loadId == loadId) {
+                failedMonths.add(index)
+                _monthError.value = "Couldn't load some photos. ${e.toUserMessage()}"
+            }
+        } finally {
+            if (job != null && monthLoads[index] === job) {
+                monthLoads.remove(index)
+            }
         }
     }
 

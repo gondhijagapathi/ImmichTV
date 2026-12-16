@@ -40,13 +40,22 @@ fun TimeBucketAssetsDto.toTimelineAssets(): List<TimelineAsset> {
         // An asset without a usable date can't be placed on the timeline.
         val rawDate = if (i < fileCreatedAt.size) fileCreatedAt[i] else continue
         val utc = parseUtcDateTime(rawDate) ?: continue
-        val offsetHours = if (i < localOffsetHours.size) localOffsetHours[i] ?: 0.0 else 0.0
-        val offsetSeconds = (offsetHours * 3600).roundToLong()
+        val rawOffset = if (i < localOffsetHours.size) localOffsetHours[i] ?: 0.0 else 0.0
+        val offsetSeconds = if (rawOffset.isFinite()) (rawOffset * 3600).roundToLong() else 0L
+        val takenAt = if (offsetSeconds == 0L) {
+            utc
+        } else {
+            try {
+                utc.plusSeconds(offsetSeconds)
+            } catch (_: DateTimeException) {
+                continue
+            }
+        }
         val image = if (i < isImage.size) isImage[i] else true
         result.add(
             TimelineAsset(
                 id = id[i],
-                takenAt = if (offsetSeconds == 0L) utc else utc.plusSeconds(offsetSeconds),
+                takenAt = takenAt,
                 isImage = image,
                 isFavorite = if (i < isFavorite.size) isFavorite[i] else false,
                 duration = if (image || i >= duration.size) null else parseDuration(duration[i]),
@@ -152,7 +161,11 @@ private fun parseDigits(text: String, start: Int, count: Int): Int {
 /** Reads a duration sent as milliseconds (Immich v3+) or as `H:MM:SS.ffffff` (older servers). */
 internal fun parseDuration(value: JsonPrimitive?): Duration? {
     if (value == null || value is JsonNull) return null
-    val millis = if (value.isString) parseClockMillis(value.content) else value.doubleOrNull?.roundToLong()
+    val millis = if (value.isString) {
+        parseClockMillis(value.content)
+    } else {
+        value.doubleOrNull?.takeIf { it.isFinite() }?.roundToLong()
+    }
     return millis?.takeIf { it > 0 }?.milliseconds
 }
 
@@ -163,8 +176,17 @@ private fun parseClockMillis(text: String): Long? {
     if (second <= first + 1 || text.indexOf(':', second + 1) >= 0) return null
     val hours = parseUnsignedLong(text, 0, first) ?: return null
     val minutes = parseUnsignedLong(text, first + 1, second) ?: return null
-    val seconds = text.substring(second + 1).toDoubleOrNull() ?: return null
-    return (hours * 3600 + minutes * 60) * 1000 + (seconds * 1000).roundToLong()
+    val seconds = text.substring(second + 1).toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: return null
+    val wholeMillis = try {
+        Math.addExact(Math.multiplyExact(hours, 3_600_000L), Math.multiplyExact(minutes, 60_000L))
+    } catch (_: ArithmeticException) {
+        return null
+    }
+    return try {
+        Math.addExact(wholeMillis, (seconds * 1000).roundToLong())
+    } catch (_: ArithmeticException) {
+        null
+    }
 }
 
 private fun parseUnsignedLong(text: String, start: Int, end: Int): Long? {
@@ -173,7 +195,8 @@ private fun parseUnsignedLong(text: String, start: Int, end: Int): Long? {
     for (i in start until end) {
         val d = text[i] - '0'
         if (d !in 0..9) return null
-        value = value * 10 + d
+        if (value > (Long.MAX_VALUE - d) / 10L) return null
+        value = value * 10L + d
     }
     return value
 }

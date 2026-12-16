@@ -120,28 +120,29 @@ class ProfileSessionManager(
         if (repository.findProfile(profileId) == null) return false
         val previousId = repository.activeProfile.value?.id
         if (previousId == profileId) return true
-        if (previousId != null) {
+        val activated = repository.setActiveProfile(profileId)
+        if (activated && previousId != null) {
             clearCachesSafely()
         }
-        return repository.setActiveProfile(profileId)
+        return activated
     }
 
     /**
-     * Best-effort revokes [profileId]'s session, removes it locally, deletes its cached avatar,
-     * and clears media caches if it was the active profile. Returns true if other profiles remain.
+     * Removes [profileId] locally, deletes its cached avatar, clears media caches if it was the
+     * active profile, and best-effort revokes its session on the server. Returns true if other
+     * profiles remain.
      */
     suspend fun signOutProfile(profileId: String): Boolean {
         val profile = repository.findProfile(profileId)
             ?: return repository.profiles.value.isNotEmpty()
-        val wasActive = repository.activeProfile.value?.id == profileId
 
-        revokeBestEffort(profile.credentials)
-        repository.deleteProfile(profileId)
+        val wasActive = repository.deleteProfile(profileId)
         avatarStore.delete(profileId)
         clearThrottle(profileId)
         if (wasActive) {
             clearCachesSafely()
         }
+        revokeBestEffort(profile.credentials)
         return repository.profiles.value.isNotEmpty()
     }
 
@@ -216,6 +217,7 @@ class ProfileSessionManager(
     }
 
     suspend fun pruneOrphanedAvatars() {
+        if (!repository.isLoaded.value) return
         avatarStore.pruneExcept(repository.profiles.value.mapTo(HashSet()) { it.id })
     }
 
@@ -231,7 +233,13 @@ class ProfileSessionManager(
                 apiService.downloadProfileImage(url, profile.credentials.serverUrl, profile.credentials.accessToken)
             }
             if (bytes != null && bytes.isNotEmpty()) {
-                avatarStore.save(profile.id, bytes)
+                val current = repository.findProfile(profile.id)
+                if (current != null &&
+                    current.credentials.accessToken == profile.credentials.accessToken &&
+                    current.profilePictureUrl == url
+                ) {
+                    avatarStore.save(profile.id, bytes)
+                }
             }
         } catch (e: CancellationException) {
             throw e

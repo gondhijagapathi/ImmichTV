@@ -12,6 +12,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -23,6 +24,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.security.InvalidKeyException
+import java.security.UnrecoverableKeyException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
@@ -269,5 +271,62 @@ class PreferenceRepositoryTest {
         assertEquals("u1", profile.immichUserId)
         assertNull(profile.email)
         assertFalse(profile.hasPin)
+    }
+
+    @Test
+    fun `cipher resets an unrecoverable key on encrypt`() {
+        var resets = 0
+        var broken = true
+        val cipher = AesGcmCipher(
+            keyProvider = { if (broken) throw UnrecoverableKeyException("corrupt") else newKey() },
+            resetKey = {
+                resets++
+                broken = false
+            }
+        )
+
+        val encrypted = cipher.encrypt("ok".encodeToByteArray())
+        assertEquals(1, resets)
+        assertEquals("ok", cipher.decrypt(encrypted).decodeToString())
+    }
+
+    @Test
+    fun `deleteProfile returns whether it removed the active profile`() = runBlocking {
+        val p1 = UserProfile("u1", "User 1", null, ImmichCredentials("url1", "key1"))
+        val p2 = UserProfile("u2", "User 2", null, ImmichCredentials("url2", "key2"))
+        repository.saveProfile(p1, setActive = true)
+        repository.saveProfile(p2)
+
+        assertFalse(repository.deleteProfile("u2"))
+        assertTrue(repository.deleteProfile("u1"))
+        assertFalse(repository.deleteProfile("missing"))
+    }
+
+    @Test
+    fun `isLoaded and settings become visible only after derived flows are populated`() = runBlocking {
+        val profile = UserProfile("u1", "User 1", null, ImmichCredentials("http://immich.local", "tok"))
+        repository.saveProfile(profile, setActive = true)
+        repository.setTheme(AppTheme.Dark)
+
+        val order = java.util.Collections.synchronizedList(mutableListOf<String>())
+        scope.coroutineContext.job.cancelAndJoin()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val dataStore = DataStoreFactory.create(
+            serializer = AppSettingsSerializer(AesGcmCipher(keyProvider = { key })),
+            corruptionHandler = ReplaceFileCorruptionHandler { AppSettings() },
+            scope = scope,
+            produceFile = { settingsFile }
+        )
+        val repo = PreferenceRepository(dataStore, scope)
+        val ready = launch(Dispatchers.Unconfined) {
+            repo.isLoaded.first { it }
+            assertEquals(listOf(profile), repo.profiles.value)
+            assertEquals(profile, repo.activeProfile.value)
+            assertEquals(AppTheme.Dark, repo.theme.value)
+            assertNotNull(repo.settings.value)
+            order += "loaded"
+        }
+        withTimeout(5_000) { ready.join() }
+        assertEquals(listOf("loaded"), order)
     }
 }

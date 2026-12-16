@@ -274,8 +274,8 @@ private fun UtilityActions(
                     modifier = Modifier.widthIn(min = 220.dp, max = 300.dp)
                 ) {
                     val firstItemFocus = remember { FocusRequester() }
-                    LaunchedEffect(Unit) {
-                        runCatching { firstItemFocus.requestFocus() }
+                    LaunchedEffect(showProfileMenu) {
+                        if (showProfileMenu) runCatching { firstItemFocus.requestFocus() }
                     }
 
                     if (!profileName.isNullOrBlank()) {

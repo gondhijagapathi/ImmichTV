@@ -29,6 +29,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -173,27 +174,29 @@ fun ProfilesScreen(
                 maxItemsInEachRow = 5
             ) {
                 profiles.forEach { profile ->
-                    val subtitle = profileSubtitle(
-                        profile = profile,
-                        showEmail = profile.name.trim().lowercase() in duplicateNames,
-                        showHost = hasMultipleServers
-                    )
-                    val version = avatarVersions[profile.id] ?: 0L
-                    val avatarFile = rememberAvatarFile(profile.id, version, viewModel::avatarFile)
-                    ProfileTile(
-                        profile = profile,
-                        subtitle = subtitle,
-                        avatarFile = avatarFile,
-                        avatarVersion = version,
-                        isManaging = isManaging,
-                        enabled = !isBusy,
-                        onClick = { viewModel.onProfileClick(profile) },
-                        modifier = if (profile.id == initialFocusId) {
-                            Modifier.focusRequester(primaryFocusRequester)
-                        } else {
-                            Modifier
-                        }
-                    )
+                    key(profile.id) {
+                        val subtitle = profileSubtitle(
+                            profile = profile,
+                            showEmail = profile.name.trim().lowercase() in duplicateNames,
+                            showHost = hasMultipleServers
+                        )
+                        val version = avatarVersions[profile.id] ?: 0L
+                        val avatar = rememberAvatarFile(profile.id, version, viewModel::avatarFile)
+                        ProfileTile(
+                            profile = profile,
+                            subtitle = subtitle,
+                            avatarFile = avatar.file,
+                            avatarVersion = version,
+                            isManaging = isManaging,
+                            enabled = !isBusy,
+                            onClick = { viewModel.onProfileClick(profile) },
+                            modifier = if (profile.id == initialFocusId) {
+                                Modifier.focusRequester(primaryFocusRequester)
+                            } else {
+                                Modifier
+                            }
+                        )
+                    }
                 }
 
                 if (!isManaging) {
@@ -241,10 +244,10 @@ fun ProfilesScreen(
         is ProfilesDialog.ManageActions -> {
             val latest = profiles.find { it.id == activeDialog.profile.id } ?: activeDialog.profile
             val version = avatarVersions[latest.id] ?: 0L
-            val avatarFile = rememberAvatarFile(latest.id, version, viewModel::avatarFile)
+            val avatar = rememberAvatarFile(latest.id, version, viewModel::avatarFile)
             ManageProfileDialog(
                 profile = latest,
-                avatarFile = avatarFile,
+                avatarFile = avatar.file,
                 avatarVersion = version,
                 onSetPin = { viewModel.onSetPinClick(latest) },
                 onChangePin = { viewModel.onChangePinClick(latest) },
@@ -286,6 +289,7 @@ fun ProfilesScreen(
                 title = stringResource(R.string.remove_profile),
                 message = stringResource(R.string.remove_profile_confirm, activeDialog.profile.name),
                 confirmLabel = stringResource(R.string.remove_profile),
+                isBusy = isBusy,
                 onDismiss = viewModel::dismissDialog,
                 onConfirm = viewModel::onConfirmRemoveProfile
             )

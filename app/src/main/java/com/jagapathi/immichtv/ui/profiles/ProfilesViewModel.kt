@@ -1,5 +1,6 @@
 package com.jagapathi.immichtv.ui.profiles
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jagapathi.immichtv.data.PinVerificationResult
@@ -7,6 +8,7 @@ import com.jagapathi.immichtv.data.ProfileSessionManager
 import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.ui.components.PinPromptError
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -96,10 +98,12 @@ class ProfilesViewModel @Inject constructor(
     }
 
     fun onSetPinClick(profile: UserProfile) {
+        if (_isBusy.value) return
         _dialog.value = ProfilesDialog.SetPin(profile)
     }
 
     fun onChangePinClick(profile: UserProfile) {
+        if (_isBusy.value) return
         if (profile.hasPin) {
             openPinPrompt(profile, PinPurpose.ChangePin)
         } else {
@@ -108,6 +112,7 @@ class ProfilesViewModel @Inject constructor(
     }
 
     fun onRemovePinClick(profile: UserProfile) {
+        if (_isBusy.value) return
         if (!profile.hasPin) {
             _dialog.value = null
             return
@@ -116,6 +121,7 @@ class ProfilesViewModel @Inject constructor(
     }
 
     fun onRemoveProfileClick(profile: UserProfile) {
+        if (_isBusy.value) return
         if (profile.hasPin) {
             openPinPrompt(profile, PinPurpose.RemoveProfile)
         } else {
@@ -136,6 +142,11 @@ class ProfilesViewModel @Inject constructor(
                         _dialog.value = current.copy(error = PinPromptError(result, errorCounter))
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "PIN action failed", e)
+                _dialog.value = null
             } finally {
                 _isBusy.value = false
             }
@@ -155,6 +166,11 @@ class ProfilesViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 sessionManager.setPin(current.profile.id, pin)
+                _dialog.value = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't save PIN", e)
                 _dialog.value = null
             } finally {
                 _isBusy.value = false
@@ -177,6 +193,11 @@ class ProfilesViewModel @Inject constructor(
                     }
                     wasActive -> _event.value = ProfilesEvent.ActiveProfileRemoved
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't remove profile", e)
+                _dialog.value = null
             } finally {
                 _isBusy.value = false
             }
@@ -184,6 +205,7 @@ class ProfilesViewModel @Inject constructor(
     }
 
     fun onForgotPin(profile: UserProfile) {
+        if (_isBusy.value) return
         _dialog.value = null
         _event.value = ProfilesEvent.ForgotPin(profile)
     }
@@ -219,6 +241,10 @@ class ProfilesViewModel @Inject constructor(
                 if (sessionManager.switchToProfile(profileId)) {
                     _event.value = ProfilesEvent.OpenProfile(profileId)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't switch profile", e)
             } finally {
                 _isBusy.value = false
             }
@@ -234,5 +260,9 @@ class ProfilesViewModel @Inject constructor(
             null
         }
         _dialog.value = ProfilesDialog.VerifyPin(profile, purpose, initialError)
+    }
+
+    private companion object {
+        const val TAG = "ProfilesViewModel"
     }
 }

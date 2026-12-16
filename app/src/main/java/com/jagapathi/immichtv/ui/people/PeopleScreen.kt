@@ -26,8 +26,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -132,7 +134,9 @@ private fun PeopleGrid(
         focusedContainerColor = surfaceVariant
     )
 
-    // A face can only take focus once it's composed, so scroll it into view first if needed.
+    // Wait until the face is actually in the viewport before requesting focus so off-screen items
+    // precomposed by LazyLayoutCacheWindow don't fail and prematurely clear focusPersonId.
+    var readyFocusPersonId by remember(focusPersonId) { mutableStateOf<String?>(null) }
     LaunchedEffect(focusPersonId, people) {
         if (focusPersonId == null) return@LaunchedEffect
         val index = people.indexOfFirst { it.id == focusPersonId }
@@ -143,6 +147,7 @@ private fun PeopleGrid(
         }
         val visible = snapshotFlow { gridState.layoutInfo.visibleItemsInfo }.first { it.isNotEmpty() }
         if (visible.none { it.index == index }) gridState.scrollToItem(index)
+        readyFocusPersonId = focusPersonId
     }
 
     CompositionLocalProvider(LocalBringIntoViewSpec provides TvBringIntoViewSpec) {
@@ -170,7 +175,7 @@ private fun PeopleGrid(
                     cardScale = cardScale,
                     cardBorder = cardBorder,
                     cardColors = cardColors,
-                    requestFocus = person.id == focusPersonId,
+                    requestFocus = person.id == readyFocusPersonId,
                     onFocusRequested = onPersonFocused,
                     onClick = { onPersonClick(person.id) }
                 )
@@ -197,8 +202,9 @@ private fun PersonCard(
 
     if (focusRequester != null) {
         LaunchedEffect(focusRequester, person.id) {
-            focusRequester.requestFocus()
-            onFocusRequested()
+            if (runCatching { focusRequester.requestFocus() }.getOrDefault(false)) {
+                onFocusRequested()
+            }
         }
     }
 

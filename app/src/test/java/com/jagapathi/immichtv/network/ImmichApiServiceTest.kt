@@ -459,5 +459,35 @@ class ImmichApiServiceTest {
             listOf<Byte>(1, 2, 3, 4),
             service.downloadProfileImage("https://photos.example.com/api/users/u1/profile-image", "https://photos.example.com", "tok", maxBytes = 4)?.toList()
         )
+        assertNull(
+            service.downloadProfileImage("https://photos.example.com/api/users/u1/profile-image", "https://photos.example.com", "tok", maxBytes = 0)
+        )
+        assertEquals(
+            listOf<Byte>(1, 2, 3, 4),
+            service.downloadProfileImage("https://photos.example.com/api/users/u1/profile-image", "https://photos.example.com", "tok", maxBytes = Int.MAX_VALUE)?.toList()
+        )
+    }
+
+    @Test
+    fun `getAllPeople keeps the initial credentials across pages`() = runBlocking {
+        var activeToken = "token-a"
+        val dynamicConfig = object : ImmichApiConfig {
+            override val baseUrl: String = "http://localhost"
+            override val accessToken: String get() = activeToken
+        }
+        val seenTokens = mutableListOf<String?>()
+        val client = jsonClient { request ->
+            seenTokens += request.headers[HttpHeaders.Authorization]
+            if (request.url.parameters["page"] == "1") {
+                activeToken = "token-b"
+                respond("""{"hasNextPage": true, "people": [{"id": "p1", "name": "Alice"}]}""", HttpStatusCode.OK, jsonHeaders)
+            } else {
+                respond("""{"hasNextPage": false, "people": [{"id": "p2", "name": "Bob"}]}""", HttpStatusCode.OK, jsonHeaders)
+            }
+        }
+
+        val people = ImmichApiService(client, dynamicConfig).getAllPeople()
+        assertEquals(listOf("p1", "p2"), people.map { it.id })
+        assertEquals(listOf("Bearer token-a", "Bearer token-a"), seenTokens)
     }
 }

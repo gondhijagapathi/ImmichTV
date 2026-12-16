@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,17 +62,36 @@ fun SettingsScreen(
     onForgotPin: (UserProfile) -> Unit,
     onBackClick: () -> Unit
 ) {
-    var selectedCategory by remember { mutableStateOf(SettingsCategory.Appearance) }
+    var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.Appearance) }
     val currentTheme by viewModel.currentTheme.collectAsStateWithLifecycle()
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
     val avatarVersions by viewModel.avatarVersions.collectAsStateWithLifecycle()
     val pinDialog by viewModel.pinDialog.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val pinStatusRes by viewModel.pinStatusRes.collectAsStateWithLifecycle()
-    val firstCategoryFocusRequester = remember { FocusRequester() }
+    val categoryFocusRequesters = remember { SettingsCategory.entries.associateWith { FocusRequester() } }
+    val primaryPinActionFocus = remember { FocusRequester() }
+    var previousHasPin by remember { mutableStateOf(activeProfile?.hasPin) }
+    var pendingPinRefocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { firstCategoryFocusRequester.requestFocus() }
+    LaunchedEffect(Unit) { runCatching { categoryFocusRequesters.getValue(selectedCategory).requestFocus() } }
     BackHandler(onBack = onBackClick)
+
+    // When setting or removing a PIN replaces the focused button, move focus to the new primary
+    // action once the dialog closes (even if hasPin and pinDialog update on separate frames).
+    LaunchedEffect(selectedCategory, activeProfile?.hasPin, pinDialog) {
+        val currentHasPin = activeProfile?.hasPin
+        if (previousHasPin != null && currentHasPin != null && previousHasPin != currentHasPin) {
+            pendingPinRefocus = true
+        }
+        previousHasPin = currentHasPin
+        if (selectedCategory != SettingsCategory.Profile) {
+            pendingPinRefocus = false
+        } else if (pendingPinRefocus && pinDialog == null) {
+            pendingPinRefocus = false
+            runCatching { primaryPinActionFocus.requestFocus() }
+        }
+    }
 
     Row(
         modifier = Modifier
@@ -98,11 +118,7 @@ fun SettingsScreen(
                         selectedCategory = category
                         viewModel.clearPinStatus()
                     },
-                    modifier = if (category == SettingsCategory.Appearance) {
-                        Modifier.focusRequester(firstCategoryFocusRequester)
-                    } else {
-                        Modifier
-                    }
+                    modifier = Modifier.focusRequester(categoryFocusRequesters.getValue(category))
                 )
             }
         }
@@ -126,12 +142,14 @@ fun SettingsScreen(
                     val profile = activeProfile
                     if (profile != null) {
                         val version = avatarVersions[profile.id] ?: 0L
-                        val avatarFile = rememberAvatarFile(profile.id, version, viewModel::avatarFile)
+                        val avatar = rememberAvatarFile(profile.id, version, viewModel::avatarFile)
                         ProfileSettings(
                             profile = profile,
-                            avatarFile = avatarFile,
+                            avatarFile = avatar.file,
                             avatarVersion = version,
+                            fallbackUrl = if (avatar.isResolved) profile.profilePictureUrl else null,
                             statusRes = pinStatusRes,
+                            primaryPinActionFocus = primaryPinActionFocus,
                             onSetPin = viewModel::onSetPinClick,
                             onChangePin = viewModel::onChangePinClick,
                             onRemovePin = viewModel::onRemovePinClick
@@ -152,8 +170,10 @@ fun SettingsScreen(
             lockoutSeconds = dialog.error.lockoutSeconds(),
             onLockoutExpired = viewModel::onLockoutExpired,
             onForgotPin = {
-                viewModel.dismissPinDialog()
-                onForgotPin(dialog.profile)
+                if (!isBusy) {
+                    viewModel.dismissPinDialog()
+                    onForgotPin(dialog.profile)
+                }
             },
             onDismiss = viewModel::dismissPinDialog,
             onPinComplete = viewModel::onCurrentPinSubmitted
@@ -253,7 +273,9 @@ private fun ProfileSettings(
     profile: UserProfile,
     avatarFile: File?,
     avatarVersion: Long,
+    fallbackUrl: String?,
     @StringRes statusRes: Int?,
+    primaryPinActionFocus: FocusRequester,
     onSetPin: () -> Unit,
     onChangePin: () -> Unit,
     onRemovePin: () -> Unit
@@ -271,7 +293,7 @@ private fun ProfileSettings(
                 name = profile.name,
                 avatarFile = avatarFile,
                 avatarVersion = avatarVersion,
-                fallbackUrl = profile.profilePictureUrl,
+                fallbackUrl = fallbackUrl,
                 initialsStyle = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.size(56.dp)
             )
@@ -320,7 +342,8 @@ private fun ProfileSettings(
             SettingsActionOption(
                 label = stringResource(R.string.pin_change),
                 iconRes = R.drawable.ic_lock,
-                onClick = onChangePin
+                onClick = onChangePin,
+                modifier = Modifier.focusRequester(primaryPinActionFocus)
             )
             SettingsActionOption(
                 label = stringResource(R.string.pin_remove),
@@ -331,7 +354,8 @@ private fun ProfileSettings(
             SettingsActionOption(
                 label = stringResource(R.string.pin_set),
                 iconRes = R.drawable.ic_lock,
-                onClick = onSetPin
+                onClick = onSetPin,
+                modifier = Modifier.focusRequester(primaryPinActionFocus)
             )
         }
 
@@ -351,7 +375,8 @@ private fun ProfileSettings(
 private fun SettingsActionOption(
     label: String,
     @DrawableRes iconRes: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
@@ -363,7 +388,7 @@ private fun SettingsActionOption(
             focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface
         ),
         shape = ClickableSurfaceDefaults.shape(MaterialTheme.shapes.small),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
     ) {

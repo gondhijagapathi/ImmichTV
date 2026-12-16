@@ -29,8 +29,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -148,7 +150,9 @@ private fun AlbumsGrid(
         focusedContainerColor = surfaceVariant
     )
 
-    // A card can only take focus once it's composed, so scroll it into view first if needed.
+    // Wait until the card is actually in the viewport before requesting focus so off-screen items
+    // precomposed by LazyLayoutCacheWindow don't fail and prematurely clear focusAlbumId.
+    var readyFocusAlbumId by remember(focusAlbumId) { mutableStateOf<String?>(null) }
     LaunchedEffect(focusAlbumId, groups) {
         if (focusAlbumId == null) return@LaunchedEffect
         val index = gridIndexOf(groups, focusAlbumId)
@@ -159,6 +163,7 @@ private fun AlbumsGrid(
         }
         val visible = snapshotFlow { gridState.layoutInfo.visibleItemsInfo }.first { it.isNotEmpty() }
         if (visible.none { it.index == index }) gridState.scrollToItem(index)
+        readyFocusAlbumId = focusAlbumId
     }
 
     CompositionLocalProvider(LocalBringIntoViewSpec provides TvBringIntoViewSpec) {
@@ -188,7 +193,7 @@ private fun AlbumsGrid(
                         cardScale = cardScale,
                         cardBorder = cardBorder,
                         cardColors = cardColors,
-                        requestFocus = album.id == focusAlbumId,
+                        requestFocus = album.id == readyFocusAlbumId,
                         onFocusRequested = onAlbumFocused,
                         onClick = { onAlbumClick(album.id) },
                         columnFocus = columnFocus
@@ -239,8 +244,9 @@ private fun AlbumCard(
 
     if (focusRequester != null) {
         LaunchedEffect(focusRequester, album.id) {
-            focusRequester.requestFocus()
-            onFocusRequested()
+            if (runCatching { focusRequester.requestFocus() }.getOrDefault(false)) {
+                onFocusRequested()
+            }
         }
     }
 

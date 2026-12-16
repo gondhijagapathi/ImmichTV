@@ -231,6 +231,9 @@ private fun TvTextField(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    LaunchedEffect(enabled) {
+        if (!enabled) isEditing = false
+    }
     LaunchedEffect(isEditing) {
         if (isEditing) keyboardController?.show()
     }
@@ -244,7 +247,7 @@ private fun TvTextField(
         placeholder = placeholder?.let { { androidx.compose.material3.Text(it) } },
         modifier = modifier
             .fillMaxWidth()
-            .onFocusChanged { if (!it.isFocused) isEditing = false }
+            .onFocusChanged { if (!it.hasFocus) isEditing = false }
             .onPreviewKeyEvent { event ->
                 val isConfirm = event.key == Key.DirectionCenter || event.key == Key.Enter ||
                     event.key == Key.NumPadEnter
@@ -258,6 +261,7 @@ private fun TvTextField(
                         if (event.type == KeyEventType.KeyDown) focusManager.moveFocus(verticalMove)
                         true
                     }
+                    !enabled && isConfirm -> true
                     !isEditing && isConfirm -> {
                         if (event.type == KeyEventType.KeyUp) isEditing = true
                         true

@@ -61,9 +61,12 @@ fun MainScreen(
     var itemToRefocus by remember { mutableStateOf(openedItemId) }
 
     val logoutEvent by viewModel.logoutEvent.collectAsStateWithLifecycle()
+    val isLoggingOut by viewModel.isLoggingOut.collectAsStateWithLifecycle()
+    var logoutProfileName by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(logoutEvent) {
         val current = logoutEvent ?: return@LaunchedEffect
+        showLogoutDialog = false
         viewModel.resetLogoutEvent()
         onLogoutSuccess(current.hasRemainingProfiles)
     }
@@ -72,31 +75,42 @@ fun MainScreen(
     BackHandler(enabled = selectedTab != MainNavItem.Home) {
         // Focus entering the bar is sent back to where it last was, so it goes to the current tab
         // first. Focusing Home then selects it.
-        tabFocusRequesters.getValue(selectedTab).requestFocus()
-        tabFocusRequesters.getValue(MainNavItem.Home).requestFocus()
+        runCatching {
+            tabFocusRequesters.getValue(selectedTab).requestFocus()
+            tabFocusRequesters.getValue(MainNavItem.Home).requestFocus()
+        }
     }
 
     val avatarVersion = activeProfile?.id?.let { avatarVersions[it] } ?: 0L
-    val avatarFile = rememberAvatarFile(activeProfile?.id, avatarVersion, viewModel::avatarFile)
+    val avatar = rememberAvatarFile(activeProfile?.id, avatarVersion, viewModel::avatarFile)
 
     // MainActivity already wraps NavGraph in an opaque full-screen Surface.
     Column(modifier = Modifier.fillMaxSize()) {
             Box(Modifier.focusGroup().focusRestorer()) {
                 TopNavigationBar(
                     selectedItem = selectedTab,
-                    onItemSelected = { selectedTab = it },
+                    onItemSelected = { tab ->
+                        if (tab != selectedTab) {
+                            itemToRefocus = null
+                            openedItemId = null
+                        }
+                        selectedTab = tab
+                    },
                     onSettingsClick = onNavigateToSettings,
                     onSwitchProfileClick = onSwitchProfile,
                     onAddProfileClick = { onAddProfile(activeProfile?.credentials?.serverUrl) },
-                    onSignOutClick = { showLogoutDialog = true },
+                    onSignOutClick = {
+                        logoutProfileName = activeProfile?.name
+                        showLogoutDialog = true
+                    },
                     showSwitchProfile = profiles.size > 1,
                     tabFocusRequesters = tabFocusRequesters,
                     profileId = activeProfile?.id,
                     profileName = activeProfile?.name,
                     profileEmail = activeProfile?.email,
-                    profileAvatarFile = avatarFile,
+                    profileAvatarFile = avatar.file,
                     profileAvatarVersion = avatarVersion,
-                    profilePictureUrl = activeProfile?.profilePictureUrl
+                    profilePictureUrl = if (avatar.isResolved) activeProfile?.profilePictureUrl else null
                 )
             }
             Box(
@@ -139,18 +153,16 @@ fun MainScreen(
     }
 
     if (showLogoutDialog) {
-        val message = activeProfile?.name?.takeIf { it.isNotBlank() }
+        val message = logoutProfileName?.takeIf { it.isNotBlank() }
             ?.let { stringResource(R.string.sign_out_confirm, it) }
             ?: stringResource(R.string.sign_out_confirm_generic)
         ConfirmDialog(
             title = stringResource(R.string.sign_out),
             message = message,
             confirmLabel = stringResource(R.string.sign_out),
-            onDismiss = { showLogoutDialog = false },
-            onConfirm = {
-                showLogoutDialog = false
-                viewModel.logout()
-            }
+            isBusy = isLoggingOut,
+            onDismiss = { if (!isLoggingOut) showLogoutDialog = false },
+            onConfirm = { viewModel.logout() }
         )
     }
 }

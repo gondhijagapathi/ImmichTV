@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
         val content = findViewById<View>(android.R.id.content)
         content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                if (repository.settings.value == null) return false
+                if (!repository.isLoaded.value) return false
                 content.viewTreeObserver.removeOnPreDrawListener(this)
                 return true
             }
