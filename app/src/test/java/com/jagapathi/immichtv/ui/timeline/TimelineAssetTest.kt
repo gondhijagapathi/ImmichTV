@@ -94,5 +94,24 @@ class TimelineAssetTest {
         assertEquals("0:07", formatDuration(7.seconds))
         assertEquals("12:34", formatDuration(754.seconds))
         assertEquals("1:02:03", formatDuration(3_723.seconds))
+        assertEquals("0:00", formatDuration(0.seconds))
+        assertEquals("1:00:00", formatDuration(3_600.seconds))
+    }
+
+    @Test
+    fun `fast timestamp parser matches edge cases and rejects invalid dates`() {
+        assertEquals(LocalDateTime.of(2024, 5, 1, 10, 0, 0, 500_000_000), parseUtcDateTime("2024-05-01T10:00:00.5"))
+        assertEquals(LocalDateTime.of(2024, 5, 1, 10, 0, 0, 123_456_789), parseUtcDateTime("2024-05-01t10:00:00.123456789z"))
+        assertEquals(LocalDateTime.of(2024, 5, 1, 4, 30, 0), parseUtcDateTime("2024-05-01T10:00:00+05:30"))
+        assertEquals(LocalDateTime.of(2024, 5, 1, 17, 0, 0), parseUtcDateTime("2024-05-01T10:00:00-07:00"))
+        assertEquals(LocalDateTime.of(2024, 2, 29, 23, 59, 59), parseUtcDateTime("2024-02-29T23:59:59Z"))
+        assertEquals(LocalDateTime.of(2024, 5, 1, 8, 0, 0), parseUtcDateTime("2024-05-01T10:00:00+02:00[Europe/Berlin]"))
+        assertNull(parseUtcDateTime("2023-02-29T00:00:00Z"))
+        assertNull(parseUtcDateTime("2024-13-01T00:00:00Z"))
+        assertNull(parseUtcDateTime("2024-05-01T24:00:00Z"))
+        assertNull(parseUtcDateTime("2024-05-01T25:00:00Z"))
+        assertNull(parseUtcDateTime("2024-05-01T10:00:00+19:00"))
+        assertEquals(LocalDateTime.of(2024, 5, 1, 10, 0, 0), parseUtcDateTime("2024-05-01T10:00:00.Z"))
+        assertNull(parseUtcDateTime("2024-05-01T10:00:00Zextra"))
     }
 }

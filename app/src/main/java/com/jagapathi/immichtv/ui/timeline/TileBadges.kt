@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -33,8 +34,18 @@ internal class TileBadges(
     val play: Painter,
     val favorite: Painter,
     val textMeasurer: TextMeasurer,
-    val textStyle: TextStyle
-)
+    val textStyle: TextStyle,
+    val videoLabel: String,
+    val favoriteLabel: String,
+    val videoFavoriteLabel: String
+) {
+    fun contentDescriptionFor(asset: TimelineAsset): String? = when {
+        !asset.isImage && asset.isFavorite -> videoFavoriteLabel
+        !asset.isImage -> videoLabel
+        asset.isFavorite -> favoriteLabel
+        else -> null
+    }
+}
 
 @Composable
 internal fun rememberTileBadges(): TileBadges {
@@ -42,8 +53,18 @@ internal fun rememberTileBadges(): TileBadges {
     val favorite = painterResource(R.drawable.ic_favorite)
     val textMeasurer = rememberTextMeasurer()
     val textStyle = MaterialTheme.typography.labelSmall
-    return remember(play, favorite, textMeasurer, textStyle) {
-        TileBadges(play, favorite, textMeasurer, textStyle.copy(color = Color.White))
+    val videoLabel = stringResource(R.string.video)
+    val favoriteLabel = stringResource(R.string.favorite)
+    return remember(play, favorite, textMeasurer, textStyle, videoLabel, favoriteLabel) {
+        TileBadges(
+            play = play,
+            favorite = favorite,
+            textMeasurer = textMeasurer,
+            textStyle = textStyle.copy(color = Color.White),
+            videoLabel = videoLabel,
+            favoriteLabel = favoriteLabel,
+            videoFavoriteLabel = "$videoLabel, $favoriteLabel"
+        )
     }
 }
 
@@ -54,6 +75,15 @@ internal fun Modifier.assetBadges(asset: TimelineAsset, badges: TileBadges): Mod
     return drawWithCache {
         val padding = BadgePadding.toPx()
         val iconSize = Size(BadgeIconSize.toPx(), BadgeIconSize.toPx())
+        val shadeHeight = size.height * 0.3f
+        val shadeSize = Size(size.width, shadeHeight)
+        val topShade = if (isVideo) Brush.verticalGradient(TopShadeColors, startY = 0f, endY = shadeHeight) else null
+        val bottomShadeTop = size.height - shadeHeight
+        val bottomShade = if (asset.isFavorite) {
+            Brush.verticalGradient(BottomShadeColors, startY = bottomShadeTop, endY = size.height)
+        } else {
+            null
+        }
         val durationText = if (isVideo) {
             asset.duration?.let { badges.textMeasurer.measure(formatDuration(it), badges.textStyle) }
         } else {
@@ -61,8 +91,9 @@ internal fun Modifier.assetBadges(asset: TimelineAsset, badges: TileBadges): Mod
         }
         onDrawWithContent {
             drawContent()
-            // Keeps the white badges readable on bright photos.
-            drawRect(BadgeShade)
+            // Shade only the strip(s) that actually hold a badge so the middle 40% isn't overdrawn.
+            if (topShade != null) drawRect(topShade, size = shadeSize)
+            if (bottomShade != null) drawRect(bottomShade, topLeft = Offset(0f, bottomShadeTop), size = shadeSize)
             if (isVideo) {
                 // The length (when known) then the play icon, centred on one line in the top right corner.
                 val lineHeight = maxOf(durationText?.size?.height?.toFloat() ?: 0f, iconSize.height)
@@ -94,9 +125,6 @@ private fun DrawScope.drawIcon(icon: Painter, topLeft: Offset, size: Size) {
 private val BadgePadding = 6.dp
 private val BadgeIconSize = 16.dp
 private val BadgeTint = ColorFilter.tint(Color.White)
-private val BadgeShade = Brush.verticalGradient(
-    0f to Color.Black.copy(alpha = 0.35f),
-    0.3f to Color.Transparent,
-    0.7f to Color.Transparent,
-    1f to Color.Black.copy(alpha = 0.35f)
-)
+private val ShadeEdge = Color.Black.copy(alpha = 0.35f)
+private val TopShadeColors = listOf(ShadeEdge, Color.Transparent)
+private val BottomShadeColors = listOf(Color.Transparent, ShadeEdge)

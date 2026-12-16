@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
@@ -37,6 +38,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -46,12 +49,21 @@ import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceBorder
+import androidx.tv.material3.ClickableSurfaceColors
 import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.ClickableSurfaceScale
+import androidx.tv.material3.ClickableSurfaceShape
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
+import coil3.size.Size as CoilSize
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.ui.components.ColumnFocus
 import com.jagapathi.immichtv.ui.components.ErrorMessage
@@ -109,10 +121,32 @@ private fun AlbumsGrid(
     onAlbumFocused: () -> Unit,
     onAlbumClick: (albumId: String) -> Unit
 ) {
-    val gridState = rememberLazyGridState()
+    val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 280.dp, behind = 140.dp) }
+    val gridState = rememberLazyGridState(cacheWindow = cacheWindow)
     val currentOnAlbumFocused by rememberUpdatedState(onAlbumFocused)
     val rows by rememberUpdatedState(remember(groups) { albumRows(groups, AlbumsDefaults.Columns) })
     val columnFocus = remember { ColumnFocus(isScrolling = { gridState.isScrollInProgress }) { rows } }
+    val density = LocalDensity.current
+    val windowWidthPx = LocalWindowInfo.current.containerSize.width
+    val coverSize = remember(windowWidthPx, density) {
+        val available = with(density) {
+            windowWidthPx - AlbumsDefaults.HorizontalPadding.roundToPx() * 2 -
+                AlbumsDefaults.CardSpacing.roundToPx() * (AlbumsDefaults.Columns - 1)
+        }
+        val px = (available / AlbumsDefaults.Columns).coerceAtLeast(1)
+        CoilSize(px, px)
+    }
+    val cardShape = ClickableSurfaceDefaults.shape(AlbumsDefaults.CoverShape)
+    val cardScale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f)
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+    val cardBorder = ClickableSurfaceDefaults.border(
+        focusedBorder = remember(onSurface) { Border(BorderStroke(3.dp, onSurface), shape = AlbumsDefaults.CoverShape) }
+    )
+    val cardColors = ClickableSurfaceDefaults.colors(
+        containerColor = surfaceVariant,
+        focusedContainerColor = surfaceVariant
+    )
 
     // A card can only take focus once it's composed, so scroll it into view first if needed.
     LaunchedEffect(focusAlbumId, groups) {
@@ -149,6 +183,11 @@ private fun AlbumsGrid(
                 items(items = group.albums, key = { it.id }, contentType = { "album" }) { album ->
                     AlbumCard(
                         album = album,
+                        coverSize = coverSize,
+                        cardShape = cardShape,
+                        cardScale = cardScale,
+                        cardBorder = cardBorder,
+                        cardColors = cardColors,
                         requestFocus = album.id == focusAlbumId,
                         onFocusRequested = onAlbumFocused,
                         onClick = { onAlbumClick(album.id) },
@@ -184,17 +223,22 @@ private fun YearHeader(year: Int?) {
 @Composable
 private fun AlbumCard(
     album: AlbumUi,
+    coverSize: CoilSize,
+    cardShape: ClickableSurfaceShape,
+    cardScale: ClickableSurfaceScale,
+    cardBorder: ClickableSurfaceBorder,
+    cardColors: ClickableSurfaceColors,
     requestFocus: Boolean,
     onFocusRequested: () -> Unit,
     onClick: () -> Unit,
     columnFocus: ColumnFocus<String>
 ) {
-    val focusRequester = remember { FocusRequester() }
+    val focusRequester = if (requestFocus) remember { FocusRequester() } else null
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    if (requestFocus) {
-        LaunchedEffect(Unit) {
+    if (focusRequester != null) {
+        LaunchedEffect(focusRequester, album.id) {
             focusRequester.requestFocus()
             onFocusRequested()
         }
@@ -205,27 +249,29 @@ private fun AlbumCard(
         Surface(
             onClick = onClick,
             interactionSource = interactionSource,
-            shape = ClickableSurfaceDefaults.shape(AlbumsDefaults.CoverShape),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
-            border = ClickableSurfaceDefaults.border(
-                focusedBorder = Border(
-                    BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface),
-                    shape = AlbumsDefaults.CoverShape
-                )
-            ),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
-            ),
+            shape = cardShape,
+            scale = cardScale,
+            border = cardBorder,
+            colors = cardColors,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .focusRequester(focusRequester)
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .columnFocus(album.id, columnFocus)
         ) {
             if (album.coverUrl != null) {
+                val context = LocalPlatformContext.current
+                val request = remember(album.coverUrl, coverSize, context) {
+                    ImageRequest.Builder(context)
+                        .data(album.coverUrl)
+                        .memoryCacheKey(album.coverUrl)
+                        .size(coverSize)
+                        .scale(Scale.FILL)
+                        .precision(Precision.INEXACT)
+                        .build()
+                }
                 AsyncImage(
-                    model = album.coverUrl,
+                    model = request,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

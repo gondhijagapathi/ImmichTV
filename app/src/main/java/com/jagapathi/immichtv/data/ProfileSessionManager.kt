@@ -119,7 +119,8 @@ class ProfileSessionManager(
     suspend fun switchToProfile(profileId: String): Boolean {
         if (repository.findProfile(profileId) == null) return false
         val previousId = repository.activeProfile.value?.id
-        if (previousId != null && previousId != profileId) {
+        if (previousId == profileId) return true
+        if (previousId != null) {
             clearCachesSafely()
         }
         return repository.setActiveProfile(profileId)

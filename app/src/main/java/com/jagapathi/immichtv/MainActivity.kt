@@ -7,6 +7,7 @@ import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -41,14 +42,25 @@ class MainActivity : ComponentActivity() {
         keepSplashScreenUntilSettingsLoad()
 
         setContent {
-            val settings by repository.settings.collectAsStateWithLifecycle()
-            val loadedSettings = settings ?: return@setContent
+            // Subscribe only to readiness and theme so background profile refreshes don't
+            // recompose the root theme and navigation host.
+            val isLoaded by repository.isLoaded.collectAsStateWithLifecycle()
+            if (!isLoaded) return@setContent
+            val theme by repository.theme.collectAsStateWithLifecycle()
             // Decided once: later logins, profile switches, and logouts navigate explicitly.
             // Open directly when a single unlocked profile is active; otherwise show the picker.
-            val startDestination: Any = remember { initialDestinationFor(loadedSettings) }
+            val startDestination: Any = remember {
+                initialDestinationFor(repository.settings.value ?: AppSettings())
+            }
 
-            ImmichTVTheme(appTheme = loadedSettings.theme) {
+            ImmichTVTheme(appTheme = theme) {
                 Surface(modifier = Modifier.fillMaxSize()) {
+                    // The opaque Surface now covers the whole window; drop the theme's window
+                    // background once composed to avoid a full-screen overdraw pass every frame.
+                    DisposableEffect(Unit) {
+                        window.setBackgroundDrawable(null)
+                        onDispose {}
+                    }
                     val navController = rememberNavController()
                     val tick by relaunchTick.collectAsStateWithLifecycle()
 

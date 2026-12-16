@@ -25,22 +25,31 @@ import kotlinx.coroutines.launch
 import java.util.Base64
 import kotlin.math.roundToInt
 
-// Placeholders are tiny (about 4 KB), so keeping a few hundred covers several screens of tiles.
-private val placeholderCache = LruCache<String, Bitmap>(512)
+// Placeholders are tiny (2–4 KB), so keeping a few hundred covers several screens of tiles.
+private class CachedThumbHash(val bitmap: Bitmap, val imageBitmap: ImageBitmap)
+
+private val placeholderCache = LruCache<String, CachedThumbHash>(512)
 
 /** Drops cached placeholder bitmaps, e.g. on sign-out. */
 internal fun clearThumbHashCache() {
     placeholderCache.evictAll()
 }
 
+/** Returns an already-decoded placeholder without doing any work on the calling thread. */
+internal fun cachedThumbHashBitmap(hash: String?): Bitmap? =
+    if (hash.isNullOrEmpty()) null else placeholderCache.get(hash)?.bitmap
+
 /** The placeholder for a base64 ThumbHash, or null if there's none or it can't be decoded. */
-internal fun thumbHashBitmap(hash: String?): Bitmap? {
+internal fun thumbHashBitmap(hash: String?): Bitmap? = cachedThumbHash(hash)?.bitmap
+
+private fun cachedThumbHash(hash: String?): CachedThumbHash? {
     if (hash.isNullOrEmpty()) return null
     placeholderCache.get(hash)?.let { return it }
     return try {
         val image = ThumbHash.decode(Base64.getDecoder().decode(hash))
-        Bitmap.createBitmap(image.argb, image.width, image.height, Bitmap.Config.ARGB_8888)
-            .also { placeholderCache.put(hash, it) }
+        val config = if (image.hasAlpha) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+        val bitmap = Bitmap.createBitmap(image.argb, image.width, image.height, config)
+        CachedThumbHash(bitmap, bitmap.asImageBitmap()).also { placeholderCache.put(hash, it) }
     } catch (e: Exception) {
         // A malformed hash only costs the placeholder.
         Log.w("ThumbHash", "Couldn't decode thumbhash", e)
@@ -49,43 +58,57 @@ internal fun thumbHashBitmap(hash: String?): Bitmap? {
 }
 
 /**
- * The placeholder for a base64 ThumbHash, decoded in the background. Decoding one takes around
- * half a millisecond, so doing it on the main thread for each of the seven tiles in a row that
- * scrolls in costs frames. Draws nothing until it's ready, which is usually before its tile is on
- * screen since the grid composes tiles a row ahead.
+ * The placeholder for a base64 ThumbHash, decoded in the background. Decoding is bounded to two
+ * threads so it can't starve the UI thread or image decoding while scrolling, and callers can
+ * [cancel][ThumbHashPlaceholder.cancel] it as soon as the real thumbnail loads.
  */
 @Composable
-internal fun rememberThumbHashPainter(hash: String?): Painter? {
+internal fun rememberThumbHashPlaceholder(hash: String?): ThumbHashPlaceholder? {
     if (hash.isNullOrEmpty()) return null
-    return remember(hash) { ThumbHashPlaceholder(hash) }.painter
+    return remember(hash) { ThumbHashPlaceholder(hash) }
 }
+
+@Composable
+internal fun rememberThumbHashPainter(hash: String?): Painter? = rememberThumbHashPlaceholder(hash)?.painter
 
 /**
  * Starts decoding once its tile is in the composition and cancels pending work if the tile leaves
- * before finishing, so rapid scrubbing doesn't queue hundreds of off-screen decodes ahead of
- * visible tiles. Completed bitmaps stay in [placeholderCache].
+ * before finishing or its real thumbnail loads first, so rapid scrubbing doesn't queue hundreds of
+ * off-screen decodes ahead of visible tiles. Completed bitmaps stay in [placeholderCache].
  */
-private class ThumbHashPlaceholder(private val hash: String) : RememberObserver {
-    val painter = ThumbHashPainter(placeholderCache.get(hash)?.asImageBitmap())
+internal class ThumbHashPlaceholder(private val hash: String) : RememberObserver {
+    val painter: Painter = ThumbHashPainter(placeholderCache.get(hash)?.imageBitmap)
+    private val thumbPainter get() = painter as ThumbHashPainter
     private var job: Job? = null
 
+    @Volatile
+    private var cancelled = false
+
     override fun onRemembered() {
-        if (painter.image != null || job != null) return
-        job = decodeScope.launch { painter.image = thumbHashBitmap(hash)?.asImageBitmap() }
+        if (cancelled || thumbPainter.image != null || job != null) return
+        job = decodeScope.launch {
+            val decoded = cachedThumbHash(hash)?.imageBitmap ?: return@launch
+            if (!cancelled) thumbPainter.image = decoded
+        }
+    }
+
+    /** Stops decoding or publishing the placeholder once the real image is ready. */
+    fun cancel() {
+        cancelled = true
+        job?.cancel()
+        job = null
     }
 
     override fun onForgotten() {
-        job?.cancel()
-        job = null
+        cancel()
     }
 
     override fun onAbandoned() {
-        job?.cancel()
-        job = null
+        cancel()
     }
 }
 
-private val decodeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+private val decodeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(2))
 
 /** Draws [image] like a [androidx.compose.ui.graphics.painter.BitmapPainter], or nothing while it's null. */
 private class ThumbHashPainter(cached: ImageBitmap?) : Painter() {

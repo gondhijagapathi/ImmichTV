@@ -1,0 +1,10 @@
+# AOT compilation profile for hot app paths (merged with library baseline profiles and rewritten by R8).
+HSPLcom/jagapathi/immichtv/**;->**(**)**
+HSPLandroidx/tv/material3/**;->**(**)**
+HSPLandroidx/compose/foundation/lazy/**;->**(**)**
+HSPLandroidx/compose/ui/focus/**;->**(**)**
+HSPLokhttp3/Dispatcher;->**(**)**
+HSPLokhttp3/internal/connection/**;->**(**)**
+HSPLokhttp3/internal/http/**;->**(**)**
+HSPLokhttp3/internal/http2/**;->**(**)**
+HSPLkotlinx/serialization/json/internal/**;->**(**)**

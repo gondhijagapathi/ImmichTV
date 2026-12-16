@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
@@ -33,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,10 +44,15 @@ import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceBorder
+import androidx.tv.material3.ClickableSurfaceColors
 import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.ClickableSurfaceScale
+import androidx.tv.material3.ClickableSurfaceShape
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import coil3.size.Size as CoilSize
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.ui.components.ErrorMessage
 import com.jagapathi.immichtv.ui.components.TvBringIntoViewSpec
@@ -99,8 +107,30 @@ private fun PeopleGrid(
     onPersonFocused: () -> Unit,
     onPersonClick: (personId: String) -> Unit
 ) {
-    val gridState = rememberLazyGridState()
+    val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 280.dp, behind = 140.dp) }
+    val gridState = rememberLazyGridState(cacheWindow = cacheWindow)
     val currentOnPersonFocused by rememberUpdatedState(onPersonFocused)
+    val density = LocalDensity.current
+    val windowWidthPx = LocalWindowInfo.current.containerSize.width
+    val avatarSize = remember(windowWidthPx, density) {
+        val available = with(density) {
+            windowWidthPx - PeopleDefaults.HorizontalPadding.roundToPx() * 2 -
+                PeopleDefaults.CardSpacing.roundToPx() * (PeopleDefaults.Columns - 1)
+        }
+        val px = (available / PeopleDefaults.Columns).coerceAtLeast(1)
+        CoilSize(px, px)
+    }
+    val cardShape = ClickableSurfaceDefaults.shape(CircleShape)
+    val cardScale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f)
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+    val cardBorder = ClickableSurfaceDefaults.border(
+        focusedBorder = remember(onSurface) { Border(BorderStroke(3.dp, onSurface), shape = CircleShape) }
+    )
+    val cardColors = ClickableSurfaceDefaults.colors(
+        containerColor = surfaceVariant,
+        focusedContainerColor = surfaceVariant
+    )
 
     // A face can only take focus once it's composed, so scroll it into view first if needed.
     LaunchedEffect(focusPersonId, people) {
@@ -132,9 +162,14 @@ private fun PeopleGrid(
                 .fillMaxSize()
                 .focusRestorer()
         ) {
-            items(items = people, key = { it.id }) { person ->
+            items(items = people, key = { it.id }, contentType = { "person" }) { person ->
                 PersonCard(
                     person = person,
+                    avatarSize = avatarSize,
+                    cardShape = cardShape,
+                    cardScale = cardScale,
+                    cardBorder = cardBorder,
+                    cardColors = cardColors,
                     requestFocus = person.id == focusPersonId,
                     onFocusRequested = onPersonFocused,
                     onClick = { onPersonClick(person.id) }
@@ -147,16 +182,21 @@ private fun PeopleGrid(
 @Composable
 private fun PersonCard(
     person: PersonUi,
+    avatarSize: CoilSize,
+    cardShape: ClickableSurfaceShape,
+    cardScale: ClickableSurfaceScale,
+    cardBorder: ClickableSurfaceBorder,
+    cardColors: ClickableSurfaceColors,
     requestFocus: Boolean,
     onFocusRequested: () -> Unit,
     onClick: () -> Unit
 ) {
-    val focusRequester = remember { FocusRequester() }
+    val focusRequester = if (requestFocus) remember { FocusRequester() } else null
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    if (requestFocus) {
-        LaunchedEffect(Unit) {
+    if (focusRequester != null) {
+        LaunchedEffect(focusRequester, person.id) {
             focusRequester.requestFocus()
             onFocusRequested()
         }
@@ -167,24 +207,16 @@ private fun PersonCard(
         Surface(
             onClick = onClick,
             interactionSource = interactionSource,
-            shape = ClickableSurfaceDefaults.shape(CircleShape),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
-            border = ClickableSurfaceDefaults.border(
-                focusedBorder = Border(
-                    BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface),
-                    shape = CircleShape
-                )
-            ),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
-            ),
+            shape = cardShape,
+            scale = cardScale,
+            border = cardBorder,
+            colors = cardColors,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .focusRequester(focusRequester)
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
         ) {
-            PersonAvatar(person)
+            PersonAvatar(person, imageSize = avatarSize)
         }
         Spacer(modifier = Modifier.height(10.dp))
         // Centred, including while a long name scrolls into view.

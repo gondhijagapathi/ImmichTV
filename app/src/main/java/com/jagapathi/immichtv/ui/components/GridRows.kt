@@ -10,7 +10,8 @@ internal class GridRows<K : Any>(
     private val columns: Int,
     private val itemCount: Int,
     private val cellAt: (index: Int) -> K?,
-    private val indexOf: (cell: K) -> Int?
+    private val indexOf: (cell: K) -> Int?,
+    private val runStartAt: ((index: Int) -> Int)? = null
 ) {
     /** The column of [cell]. The first cell after a header is in the first column. */
     fun columnOf(cell: K): Int {
@@ -50,6 +51,7 @@ internal class GridRows<K : Any>(
 
     /** The first index of the run of cells between headers that [index] is in. */
     private fun runStart(index: Int): Int {
+        runStartAt?.let { return it(index) }
         var start = index
         while (start > 0 && isCell(start - 1)) start--
         return start

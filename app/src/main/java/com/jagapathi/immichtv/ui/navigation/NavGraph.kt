@@ -1,5 +1,8 @@
 package com.jagapathi.immichtv.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -70,7 +73,11 @@ fun NavGraph(
 
     NavHost(
         navController = navController,
-        startDestination = startDestination
+        startDestination = startDestination,
+        enterTransition = { fadeIn(tween(RouteEnterMillis)) },
+        exitTransition = { fadeOut(tween(RouteExitMillis)) },
+        popEnterTransition = { fadeIn(tween(RouteEnterMillis)) },
+        popExitTransition = { fadeOut(tween(RouteExitMillis)) }
     ) {
         composable<Auth> { entry ->
             val route = entry.toRoute<Auth>()
@@ -158,6 +165,9 @@ fun NavGraph(
         }
     }
 }
+
+private const val RouteEnterMillis = 150
+private const val RouteExitMillis = 120
 
 // A second press while a screen is already leaving would otherwise open or close two screens.
 private fun NavBackStackEntry.isResumed() = lifecycle.currentState == Lifecycle.State.RESUMED

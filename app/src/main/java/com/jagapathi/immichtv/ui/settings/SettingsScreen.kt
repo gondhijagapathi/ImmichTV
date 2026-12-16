@@ -40,6 +40,7 @@ import com.jagapathi.immichtv.data.AppTheme
 import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.ui.components.PinEntryDialog
 import com.jagapathi.immichtv.ui.components.ProfileAvatar
+import com.jagapathi.immichtv.ui.components.rememberAvatarFile
 import com.jagapathi.immichtv.ui.components.SetPinDialog
 import com.jagapathi.immichtv.ui.components.lockoutSeconds
 import com.jagapathi.immichtv.ui.components.toMessage
@@ -125,7 +126,7 @@ fun SettingsScreen(
                     val profile = activeProfile
                     if (profile != null) {
                         val version = avatarVersions[profile.id] ?: 0L
-                        val avatarFile = remember(profile.id, version) { viewModel.avatarFile(profile.id) }
+                        val avatarFile = rememberAvatarFile(profile.id, version, viewModel::avatarFile)
                         ProfileSettings(
                             profile = profile,
                             avatarFile = avatarFile,

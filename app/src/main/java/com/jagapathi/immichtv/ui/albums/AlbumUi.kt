@@ -1,5 +1,6 @@
 package com.jagapathi.immichtv.ui.albums
 
+import androidx.compose.runtime.Immutable
 import com.jagapathi.immichtv.model.ImmichAlbumDto
 import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.ui.components.GridRows
@@ -8,6 +9,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 
 /** An album as the Albums tab and the album page show it. */
+@Immutable
 data class AlbumUi(
     val id: String,
     val name: String,
@@ -26,6 +28,7 @@ data class AlbumUi(
 )
 
 /** The albums whose newest photo is from [year], or the empty albums when [year] is null. */
+@Immutable
 data class AlbumGroup(val year: Int?, val albums: List<AlbumUi>)
 
 /** [userId] is the signed-in user, to tell their own albums from ones shared with them. */

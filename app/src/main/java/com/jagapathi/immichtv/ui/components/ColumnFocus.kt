@@ -1,5 +1,6 @@
 package com.jagapathi.immichtv.ui.components
 
+import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusEventModifierNode
 import androidx.compose.ui.focus.FocusRequesterModifierNode
@@ -26,6 +27,7 @@ import androidx.compose.ui.platform.InspectorInfo
  *
  * [isScrolling] tells whether the grid is scrolling, e.g. to bring the focused cell into view.
  */
+@Stable
 internal class ColumnFocus<K : Any>(
     private val isScrolling: () -> Boolean,
     private val rows: () -> GridRows<K>

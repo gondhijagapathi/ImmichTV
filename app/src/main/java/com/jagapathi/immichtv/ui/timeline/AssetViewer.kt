@@ -40,6 +40,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -54,11 +55,18 @@ import androidx.media3.common.util.Util
 import androidx.media3.ui.compose.state.rememberPlayPauseButtonState
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.asImage
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
+import coil3.memory.MemoryCache
+import coil3.request.Disposable
 import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Precision
+import coil3.size.Scale
+import coil3.size.Size as CoilSize
 import com.jagapathi.immichtv.R
 import kotlinx.coroutines.delay
 import java.text.NumberFormat
@@ -72,6 +80,7 @@ import java.text.NumberFormat
 internal fun AssetViewer(
     layout: TimelineLayout,
     startPosition: AssetPosition,
+    formats: TimelineDateFormats,
     thumbnailUrl: (assetId: String) -> String?,
     previewUrl: (assetId: String) -> String?,
     videoUrl: (assetId: String) -> String?,
@@ -79,6 +88,12 @@ internal fun AssetViewer(
     onLoadMonth: (month: Int) -> Unit,
     onDismiss: (lastPosition: AssetPosition) -> Unit
 ) {
+    val context = LocalPlatformContext.current
+    val imageLoader = remember(context) { SingletonImageLoader.get(context) }
+    val windowSize = LocalWindowInfo.current.containerSize
+    val viewerSize = remember(windowSize) {
+        CoilSize(windowSize.width.coerceAtLeast(1), windowSize.height.coerceAtLeast(1))
+    }
     var requestedPosition by remember { mutableStateOf(startPosition) }
     // The month may turn out smaller than the server's count once it loads.
     val position = layout.coerce(requestedPosition)
@@ -127,7 +142,7 @@ internal fun AssetViewer(
     LaunchedEffect(position.month, asset == null) {
         if (asset == null) onLoadMonth(position.month)
     }
-    PreloadNeighbours(layout, position, previewUrl, onLoadMonth)
+    PreloadNeighbours(layout, position, viewerSize, imageLoader, previewUrl, onLoadMonth)
 
     var imageFailed by remember(asset?.id) { mutableStateOf(false) }
     var imageReloadKey by remember(asset?.id) { mutableIntStateOf(0) }
@@ -222,6 +237,8 @@ internal fun AssetViewer(
                         asset = asset,
                         thumbnailUrl = thumbnailUrl(asset.id),
                         previewUrl = previewUrl(asset.id),
+                        viewerSize = viewerSize,
+                        imageLoader = imageLoader,
                         reloadKey = imageReloadKey,
                         onError = { imageFailed = true },
                         onSuccess = { imageFailed = false }
@@ -237,9 +254,11 @@ internal fun AssetViewer(
                 else -> {
                     val active = player
                     if (active != null) {
-                        VideoSurface(active) { ViewerImage(asset, thumbnailUrl(asset.id), previewUrl(asset.id)) }
+                        VideoSurface(active) {
+                            ViewerImage(asset, thumbnailUrl(asset.id), previewUrl(asset.id), viewerSize, imageLoader)
+                        }
                     } else {
-                        ViewerImage(asset, thumbnailUrl(asset.id), previewUrl(asset.id))
+                        ViewerImage(asset, thumbnailUrl(asset.id), previewUrl(asset.id), viewerSize, imageLoader)
                     }
                 }
             }
@@ -255,6 +274,7 @@ internal fun AssetViewer(
                 if (asset != null) {
                     AssetDetails(
                         asset = asset,
+                        formats = formats,
                         overallIndex = layout.overallIndexOf(position),
                         total = layout.assetCount
                     ) {
@@ -310,26 +330,55 @@ private fun ViewerImage(
     asset: TimelineAsset,
     thumbnailUrl: String?,
     previewUrl: String?,
+    viewerSize: CoilSize,
+    imageLoader: ImageLoader,
     reloadKey: Int = 0,
     onError: (() -> Unit)? = null,
     onSuccess: (() -> Unit)? = null
 ) {
     val context = LocalPlatformContext.current
-    val request = remember(asset.id, previewUrl) {
+    val hasCachedPreviewOrThumb = remember(previewUrl, thumbnailUrl, reloadKey, imageLoader) {
+        val cache = imageLoader.memoryCache
+        (previewUrl != null && cache?.get(MemoryCache.Key(previewUrl)) != null) ||
+            (thumbnailUrl != null && cache?.get(MemoryCache.Key(thumbnailUrl)) != null)
+    }
+    val cachedThumbHash = remember(asset.thumbhash, hasCachedPreviewOrThumb) {
+        if (hasCachedPreviewOrThumb) null else cachedThumbHashBitmap(asset.thumbhash)
+    }
+    val asyncThumbHash = if (hasCachedPreviewOrThumb || cachedThumbHash != null) {
+        null
+    } else {
+        rememberThumbHashPlaceholder(asset.thumbhash)
+    }
+    val request = remember(asset.id, previewUrl, thumbnailUrl, viewerSize, cachedThumbHash, context) {
         ImageRequest.Builder(context)
             .data(previewUrl)
-            // Show the grid's thumbnail, or failing that the blurry placeholder, until the preview arrives.
+            .memoryCacheKey(previewUrl)
+            .size(viewerSize)
+            .scale(Scale.FIT)
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            // Show the grid's thumbnail, or an already-decoded placeholder, until the preview arrives.
             .placeholderMemoryCacheKey(thumbnailUrl)
-            .placeholder(thumbHashBitmap(asset.thumbhash)?.asImage())
+            .apply { if (cachedThumbHash != null) placeholder(cachedThumbHash.asImage()) }
             .build()
     }
     key(asset.id, reloadKey) {
         AsyncImage(
             model = request,
+            imageLoader = imageLoader,
+            placeholder = if (hasCachedPreviewOrThumb || cachedThumbHash != null) null else asyncThumbHash?.painter,
             contentDescription = null,
             contentScale = ContentScale.Fit,
             onError = onError?.let { callback -> { callback() } },
-            onSuccess = onSuccess?.let { callback -> { callback() } },
+            onSuccess = if (onSuccess != null || asyncThumbHash != null) {
+                {
+                    asyncThumbHash?.cancel()
+                    onSuccess?.invoke()
+                }
+            } else {
+                null
+            },
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -337,27 +386,61 @@ private fun ViewerImage(
 
 private fun Key.isConfirmKey() = this == Key.DirectionCenter || this == Key.Enter || this == Key.NumPadEnter
 
-/** Starts fetching the photos either side, so moving left or right shows them straight away. */
+/** Starts fetching nearby previews at the exact viewer size and scale so stepping is instant. */
 @Composable
 private fun PreloadNeighbours(
     layout: TimelineLayout,
     position: AssetPosition,
+    viewerSize: CoilSize,
+    imageLoader: ImageLoader,
     previewUrl: (assetId: String) -> String?,
     onLoadMonth: (month: Int) -> Unit
 ) {
     val context = LocalPlatformContext.current
-    val neighbours = listOfNotNull(layout.positionAfter(position), layout.positionBefore(position))
+    val next = layout.positionAfter(position)
+    val nextTwo = next?.let(layout::positionAfter)
+    val previous = layout.positionBefore(position)
+    val neighbours = listOfNotNull(next, previous, nextTwo)
     // Include each position so stepping between two unloaded months still triggers onLoadMonth.
     val neighbourKeys = neighbours.map { it to layout.assetAt(it)?.id }
-    LaunchedEffect(neighbourKeys) {
-        val imageLoader = SingletonImageLoader.get(context)
-        neighbours.forEach { neighbour ->
+    val inFlight = remember(imageLoader) { HashMap<String, Disposable>() }
+    DisposableEffect(imageLoader) {
+        onDispose {
+            for (disposable in inFlight.values) disposable.dispose()
+            inFlight.clear()
+        }
+    }
+    LaunchedEffect(neighbourKeys, viewerSize, imageLoader) {
+        val desired = HashSet<String>(neighbours.size)
+        val cache = imageLoader.memoryCache
+        for (neighbour in neighbours) {
             val asset = layout.assetAt(neighbour)
             if (asset == null) {
                 onLoadMonth(neighbour.month)
             } else {
-                previewUrl(asset.id)?.let { imageLoader.enqueue(ImageRequest.Builder(context).data(it).build()) }
+                val url = previewUrl(asset.id) ?: continue
+                if (cache?.get(MemoryCache.Key(url)) == null) desired.add(url)
             }
+        }
+        val iter = inFlight.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            if (entry.key !in desired) {
+                entry.value.dispose()
+                iter.remove()
+            }
+        }
+        for (url in desired) {
+            if (url in inFlight) continue
+            val request = ImageRequest.Builder(context)
+                .data(url)
+                .memoryCacheKey(url)
+                .size(viewerSize)
+                .scale(Scale.FIT)
+                .precision(Precision.INEXACT)
+                .crossfade(false)
+                .build()
+            inFlight[url] = imageLoader.enqueue(request)
         }
     }
 }
@@ -366,11 +449,11 @@ private fun PreloadNeighbours(
 @Composable
 private fun AssetDetails(
     asset: TimelineAsset,
+    formats: TimelineDateFormats,
     overallIndex: Int,
     total: Int,
     content: @Composable () -> Unit = {}
 ) {
-    val formats = rememberTimelineDateFormats()
     val locale = LocalConfiguration.current.locales[0]
     val numberFormat = remember(locale) { NumberFormat.getIntegerInstance(locale) }
     val place = listOfNotNull(asset.city, asset.country).joinToString(", ")
@@ -378,7 +461,7 @@ private fun AssetDetails(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
+            .background(DetailsScrim)
             .padding(horizontal = 48.dp, vertical = 32.dp)
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
@@ -408,5 +491,6 @@ private fun AssetDetails(
     }
 }
 
+private val DetailsScrim = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))
 private const val DetailsVisibleMillis = 4000L
 private const val SeekRepeatMillis = 250L

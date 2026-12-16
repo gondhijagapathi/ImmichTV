@@ -157,7 +157,7 @@ internal fun VideoControls(
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             TimeLabel(formatDuration(time.currentPositionMs.milliseconds))
-            ProgressBar(player, modifier = Modifier.weight(1f))
+            ProgressBar(player, durationMs = time.durationMs, modifier = Modifier.weight(1f))
             TimeLabel(duration?.let(::formatDuration).orEmpty())
         }
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -189,10 +189,16 @@ private fun TimeLabel(text: String) {
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun ProgressBar(player: Player, modifier: Modifier = Modifier) {
+private fun ProgressBar(player: Player, durationMs: Long, modifier: Modifier = Modifier) {
     var widthPx by remember { mutableIntStateOf(0) }
-    // Moves on a pixel at a time, however long the video.
-    val progress = rememberProgressStateWithTickCount(player, totalTickCount = widthPx)
+    // Moves at most once per pixel and never faster than 60 Hz on very short clips.
+    val maxTicksAt60Hz = if (durationMs > 0L && durationMs != C.TIME_UNSET) {
+        (durationMs / 16L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    } else {
+        widthPx
+    }
+    val tickCount = minOf(widthPx, maxTicksAt60Hz)
+    val progress = rememberProgressStateWithTickCount(player, totalTickCount = tickCount)
 
     Canvas(
         modifier = modifier
@@ -208,8 +214,8 @@ private fun ProgressBar(player: Player, modifier: Modifier = Modifier) {
             size = size.copy(width = size.width * fraction.coerceIn(0f, 1f), height = trackHeight),
             cornerRadius = corner
         )
-        bar(1f, Color.White.copy(alpha = 0.25f))
-        bar(progress.bufferedPositionProgress, Color.White.copy(alpha = 0.4f))
+        bar(1f, ProgressTrackColor)
+        bar(progress.bufferedPositionProgress, ProgressBufferedColor)
         bar(progress.currentPositionProgress, Color.White)
         drawCircle(
             color = Color.White,
@@ -218,6 +224,9 @@ private fun ProgressBar(player: Player, modifier: Modifier = Modifier) {
         )
     }
 }
+
+private val ProgressTrackColor = Color.White.copy(alpha = 0.25f)
+private val ProgressBufferedColor = Color.White.copy(alpha = 0.4f)
 
 @Composable
 private fun ControlButton(

@@ -5,7 +5,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -13,7 +12,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -24,20 +23,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.util.lerp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
@@ -57,6 +60,8 @@ internal data class ScrubberPosition(val month: Int, val progress: Float)
 @Composable
 internal fun TimelineScrubber(
     months: List<TimelineMonth>,
+    monthTops: FloatArray,
+    formats: TimelineDateFormats,
     position: () -> ScrubberPosition,
     isScrolling: Boolean,
     onMonthPreview: (month: Int) -> Unit,
@@ -64,17 +69,11 @@ internal fun TimelineScrubber(
     onReturn: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val formats = rememberTimelineDateFormats()
     var isFocused by remember { mutableStateOf(false) }
     var selectedMonth by remember { mutableIntStateOf(0) }
     var hasMoved by remember { mutableStateOf(false) }
+    var containerHeightPx by remember { mutableIntStateOf(0) }
 
-    // Where each month starts on the rail, from 0 (top) to 1 (bottom).
-    val monthTops = remember(months) {
-        val total = months.sumOf { it.size }.coerceAtLeast(1).toFloat()
-        var before = 0
-        FloatArray(months.size) { i -> (before / total).also { before += months[i].size } }
-    }
     fun monthTop(month: Int) = monthTops.getOrElse(month) { 1f }
 
     // Read inside layout/offset lambdas so scrolling moves the thumb without recomposing the rail.
@@ -99,16 +98,20 @@ internal fun TimelineScrubber(
         }
     }
 
-    // While focused, the thumb grows into a handle in the text colour, which stands out like the
-    // white outline on a focused photo, and the track and year labels brighten.
-    val focus by animateFloatAsState(if (isFocused) 1f else 0f, label = "ScrubberFocus")
+    // While focused, the thumb grows into a handle in the text colour, and the track and year
+    // labels brighten. Kept as a State read only in draw/layer lambdas so focusing never recomposes.
+    val focusState = animateFloatAsState(if (isFocused) 1f else 0f, label = "ScrubberFocus")
+    val focus = remember(focusState) { { focusState.value } }
     val colors = MaterialTheme.colorScheme
-    val thumbWidth = lerp(ThumbWidth, FocusedThumbWidth, focus)
-    val thumbHeight = lerp(ThumbHeight, FocusedThumbHeight, focus)
+    val density = LocalDensity.current
+    val verticalPaddingPx = with(density) { RailVerticalPadding.toPx() }
+    val railHeightPx = (containerHeightPx - verticalPaddingPx * 2).coerceAtLeast(0f)
 
-    BoxWithConstraints(modifier = modifier.width(LabelAreaWidth + RailWidth)) {
-        val railHeight = maxHeight - RailVerticalPadding * 2
-
+    Box(
+        modifier = modifier
+            .width(LabelAreaWidth + RailWidth)
+            .onSizeChanged { containerHeightPx = it.height }
+    ) {
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -160,25 +163,53 @@ internal fun TimelineScrubber(
                     }
                 }
                 .focusable()
-                .padding(vertical = RailVerticalPadding)
         ) {
-            RailTrack(monthTops = monthTops, focus = focus)
-            YearLabels(
-                months = months,
-                monthTops = monthTops,
-                railHeight = railHeight,
-                color = lerp(colors.onSurfaceVariant, colors.onSurface, focus)
-            )
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(x = 0, y = (railHeight.toPx() * thumbFraction() - thumbHeight.toPx() / 2).roundToInt()) }
-                    .padding(start = TrackX - thumbWidth / 2)
-                    .size(thumbWidth, thumbHeight)
-                    .background(lerp(colors.primary, colors.onSurface, focus), RoundedCornerShape(thumbHeight / 2))
-            )
+            if (railHeightPx > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(vertical = RailVerticalPadding)
+                ) {
+                    RailTrack(monthTops = monthTops, onSurface = colors.onSurface, focus = focus)
+                    val primaryColor = colors.primary
+                    val onSurfaceColor = colors.onSurface
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    x = 0,
+                                    y = (railHeightPx * thumbFraction() - FocusedThumbHeight.toPx() / 2).roundToInt()
+                                )
+                            }
+                            .padding(start = TrackX - FocusedThumbWidth / 2)
+                            .size(FocusedThumbWidth, FocusedThumbHeight)
+                            .drawBehind {
+                                val f = focus()
+                                val w = lerp(ThumbWidth.toPx(), FocusedThumbWidth.toPx(), f)
+                                val h = lerp(ThumbHeight.toPx(), FocusedThumbHeight.toPx(), f)
+                                drawRoundRect(
+                                    color = lerp(primaryColor, onSurfaceColor, f),
+                                    topLeft = Offset((size.width - w) / 2f, (size.height - h) / 2f),
+                                    size = Size(w, h),
+                                    cornerRadius = CornerRadius(h / 2f, h / 2f)
+                                )
+                            }
+                    )
+                }
+                // Drawn across the full rail height (including vertical padding) so its alpha
+                // graphicsLayer doesn't clip the first and last year labels at the track ends.
+                YearLabels(
+                    months = months,
+                    monthTops = monthTops,
+                    railHeightPx = railHeightPx,
+                    topPaddingPx = verticalPaddingPx,
+                    color = colors.onSurface,
+                    focus = focus
+                )
+            }
         }
 
-        if (isFocused || showLabelAfterScroll) {
+        if ((isFocused || showLabelAfterScroll) && containerHeightPx > 0) {
             ScrubberLabel(
                 months = months,
                 formats = formats,
@@ -186,8 +217,8 @@ internal fun TimelineScrubber(
                 selectedMonth = selectedMonth,
                 position = position,
                 thumbFraction = thumbFraction,
-                railHeight = railHeight,
-                maxHeight = maxHeight,
+                railHeightPx = railHeightPx,
+                maxHeightPx = containerHeightPx.toFloat(),
                 modifier = Modifier.align(Alignment.TopEnd)
             )
         }
@@ -202,8 +233,8 @@ private fun ScrubberLabel(
     selectedMonth: Int,
     position: () -> ScrubberPosition,
     thumbFraction: () -> Float,
-    railHeight: Dp,
-    maxHeight: Dp,
+    railHeightPx: Float,
+    maxHeightPx: Float,
     modifier: Modifier = Modifier
 ) {
     // Only recompose the pill text when the month changes, not on every scrolled row.
@@ -214,13 +245,14 @@ private fun ScrubberLabel(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .offset {
-                val maxY = (maxHeight - LabelHeight).toPx().coerceAtLeast(0f)
-                val y = (railHeight.toPx() * thumbFraction() + RailVerticalPadding.toPx() - LabelHeight.toPx() / 2)
+                val labelHeightPx = LabelHeight.toPx()
+                val maxY = (maxHeightPx - labelHeightPx).coerceAtLeast(0f)
+                val y = (railHeightPx * thumbFraction() + RailVerticalPadding.toPx() - labelHeightPx / 2)
                     .coerceIn(0f, maxY)
                 IntOffset(x = -RailWidth.roundToPx(), y = y.roundToInt())
             }
             .height(LabelHeight)
-            .background(MaterialTheme.colorScheme.inverseSurface, RoundedCornerShape(LabelHeight / 2))
+            .background(MaterialTheme.colorScheme.inverseSurface, CircleShape)
             .padding(horizontal = 14.dp)
     ) {
         Text(
@@ -236,18 +268,25 @@ private fun ScrubberLabel(
  * [focus], from 0 to 1.
  */
 @Composable
-private fun RailTrack(monthTops: FloatArray, focus: Float) {
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val trackColor = lerp(onSurface.copy(alpha = 0.25f), onSurface.copy(alpha = 0.6f), focus)
-    val dotColor = lerp(onSurface.copy(alpha = 0.5f), onSurface.copy(alpha = 0.9f), focus)
+private fun RailTrack(monthTops: FloatArray, onSurface: Color, focus: () -> Float) {
+    val idleTrack = remember(onSurface) { onSurface.copy(alpha = 0.25f) }
+    val focusedTrack = remember(onSurface) { onSurface.copy(alpha = 0.6f) }
+    val idleDot = remember(onSurface) { onSurface.copy(alpha = 0.5f) }
+    val focusedDot = remember(onSurface) { onSurface.copy(alpha = 0.9f) }
     Canvas(modifier = Modifier.fillMaxSize()) {
+        val f = focus()
+        val trackColor = lerp(idleTrack, focusedTrack, f)
+        val dotColor = lerp(idleDot, focusedDot, f)
         val x = TrackX.toPx()
-        drawLine(trackColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2.dp.toPx())
+        val strokeWidth = 2.dp.toPx()
+        val dotRadius = 2.dp.toPx()
+        val minGap = MinDotGap.toPx()
+        drawLine(trackColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = strokeWidth)
         var lastDotY = Float.NEGATIVE_INFINITY
         for (top in monthTops) {
             val y = top * size.height
-            if (y - lastDotY < MinDotGap.toPx()) continue
-            drawCircle(dotColor, radius = 2.dp.toPx(), center = Offset(x, y))
+            if (y - lastDotY < minGap) continue
+            drawCircle(dotColor, radius = dotRadius, center = Offset(x, y))
             lastDotY = y
         }
     }
@@ -255,26 +294,49 @@ private fun RailTrack(monthTops: FloatArray, focus: Float) {
 
 /** A label at the top of each year's newest month, skipping any that would overlap. */
 @Composable
-private fun YearLabels(months: List<TimelineMonth>, monthTops: FloatArray, railHeight: Dp, color: Color) {
-    val minGap = with(LocalDensity.current) { MinYearLabelGap.toPx() }
-    val railHeightPx = with(LocalDensity.current) { railHeight.toPx() }
-    var lastY = Float.NEGATIVE_INFINITY
-    var lastYear: Int? = null
-    months.forEachIndexed { i, month ->
-        val year = month.yearMonth.year
-        if (year == lastYear) return@forEachIndexed
-        lastYear = year
-        val y = monthTops[i] * railHeightPx
-        if (y - lastY < minGap) return@forEachIndexed
-        lastY = y
-        Text(
-            text = year.toString(),
-            style = MaterialTheme.typography.labelSmall,
-            color = color,
-            modifier = Modifier
-                .offset { IntOffset(x = 0, y = y.roundToInt() - YearLabelOffset.roundToPx()) }
-                .padding(start = YearLabelStart)
-        )
+private fun YearLabels(
+    months: List<TimelineMonth>,
+    monthTops: FloatArray,
+    railHeightPx: Float,
+    topPaddingPx: Float,
+    color: Color,
+    focus: () -> Float
+) {
+    val density = LocalDensity.current
+    val labels = remember(months, monthTops, railHeightPx, topPaddingPx, density) {
+        val minGap = with(density) { MinYearLabelGap.toPx() }
+        val offsetPx = with(density) { YearLabelOffset.roundToPx() }
+        buildList<Pair<String, Int>> {
+            var lastY = Float.NEGATIVE_INFINITY
+            var lastYear = Int.MIN_VALUE
+            val count = minOf(months.size, monthTops.size)
+            for (i in 0 until count) {
+                val year = months[i].yearMonth.year
+                if (year == lastYear) continue
+                lastYear = year
+                val y = monthTops[i] * railHeightPx
+                if (y - lastY < minGap) continue
+                lastY = y
+                add(year.toString() to ((topPaddingPx + y).roundToInt() - offsetPx))
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = lerp(0.72f, 1f, focus()) }
+    ) {
+        val style = MaterialTheme.typography.labelSmall
+        for ((text, yPx) in labels) {
+            Text(
+                text = text,
+                style = style,
+                color = color,
+                modifier = Modifier
+                    .offset { IntOffset(x = 0, y = yPx) }
+                    .padding(start = YearLabelStart)
+            )
+        }
     }
 }
 

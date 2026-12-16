@@ -12,11 +12,21 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import coil3.ImageLoader
+import coil3.annotation.ExperimentalCoilApi
+import coil3.bitmapFactoryMaxParallelism
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.memory.MemoryCache
+import coil3.memoryCacheMaxSizePercentWhileInBackground
+import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowRgb565
 import coil3.request.crossfade
+import coil3.serviceLoaderEnabled
 import com.jagapathi.immichtv.data.AesGcmCipher
 import com.jagapathi.immichtv.data.AppSettings
 import com.jagapathi.immichtv.data.AppSettingsSerializer
@@ -36,6 +46,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -69,7 +81,7 @@ object AppModule {
     fun providePreferenceRepository(
         dataStore: DataStore<AppSettings>
     ): PreferenceRepository {
-        return PreferenceRepository(dataStore, CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        return PreferenceRepository(dataStore, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 
     @Provides
@@ -99,10 +111,12 @@ object AppModule {
         clockMillis = SystemClock::elapsedRealtime
     )
 
-    /** Shared by the API client and image loading so they reuse one connection pool. */
+    /** Shared connection pool for API, image, and video clients, with separate dispatchers so thumbnails can't stall API calls or video. */
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(MAX_IDLE_CONNECTIONS, KEEP_ALIVE_MINUTES, TimeUnit.MINUTES))
+        .dispatcher(newDispatcher(MAX_API_REQUESTS_PER_HOST))
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(API_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .writeTimeout(API_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -128,51 +142,115 @@ object AppModule {
         okHttpClient: OkHttpClient,
         preferenceRepository: PreferenceRepository
     ): OkHttpClient = okHttpClient.newBuilder()
+        .dispatcher(newDispatcher(MAX_MEDIA_REQUESTS_PER_HOST))
         .readTimeout(MEDIA_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .addNetworkInterceptor(AuthInterceptor(preferenceRepository))
         .build()
 
+    @kotlin.OptIn(ExperimentalCoilApi::class)
     @Provides
     @Singleton
     fun provideImageLoader(
         @ApplicationContext context: Context,
         @MediaHttpClient mediaHttpClient: OkHttpClient
     ): ImageLoader {
+        // Leave a core free for the UI and render threads when decoding batches of thumbnails.
+        val decodeParallelism = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(2, 4)
         return ImageLoader.Builder(context)
+            // Every fetcher/decoder we use is registered explicitly, so skip ServiceLoader scanning.
+            .serviceLoaderEnabled(false)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { mediaHttpClient }))
+                add(
+                    OkHttpNetworkFetcherFactory(
+                        callFactory = { mediaHttpClient },
+                        concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() }
+                    )
+                )
             }
-            .crossfade(true)
+            .bitmapFactoryMaxParallelism(decodeParallelism)
+            .allowRgb565(true)
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, MEMORY_CACHE_PERCENT)
+                    .build()
+            }
+            .memoryCacheMaxSizePercentWhileInBackground(BACKGROUND_MEMORY_CACHE_PERCENT)
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(context.cacheDir, IMAGE_CACHE_DIR_NAME))
+                    .maxSizePercent(DISK_CACHE_PERCENT)
+                    .minimumMaxSizeBytes(MIN_DISK_CACHE_BYTES)
+                    .maximumMaxSizeBytes(MAX_DISK_CACHE_BYTES)
+                    .build()
+            }
+            .crossfade(DEFAULT_CROSSFADE_MILLIS)
             .build()
     }
 
     @OptIn(UnstableApi::class)
     @Provides
+    @Singleton
     fun provideVideoPlayerFactory(
         @ApplicationContext context: Context,
         @MediaHttpClient mediaHttpClient: OkHttpClient
-    ): VideoPlayerFactory = VideoPlayerFactory {
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(mediaHttpClient)))
-            // Pauses when another app starts playing sound.
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build(),
-                /* handleAudioFocus = */ true
-            )
-            .setSeekBackIncrementMs(VIDEO_SEEK_INCREMENT_MS)
-            .setSeekForwardIncrementMs(VIDEO_SEEK_INCREMENT_MS)
+    ): VideoPlayerFactory {
+        val videoHttpClient = mediaHttpClient.newBuilder()
+            .dispatcher(Dispatcher())
             .build()
+        val dataSourceFactory = OkHttpDataSource.Factory(videoHttpClient)
+        return VideoPlayerFactory {
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    VIDEO_MIN_BUFFER_MS,
+                    VIDEO_MAX_BUFFER_MS,
+                    VIDEO_BUFFER_FOR_PLAYBACK_MS,
+                    VIDEO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+                )
+                .build()
+            ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+                .setLoadControl(loadControl)
+                // Pauses when another app starts playing sound.
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(),
+                    /* handleAudioFocus = */ true
+                )
+                .setSeekBackIncrementMs(VIDEO_SEEK_INCREMENT_MS)
+                .setSeekForwardIncrementMs(VIDEO_SEEK_INCREMENT_MS)
+                .build()
+        }
+    }
+
+    private fun newDispatcher(maxRequestsPerHost: Int): Dispatcher = Dispatcher().apply {
+        this.maxRequests = MAX_HTTP_REQUESTS
+        this.maxRequestsPerHost = maxRequestsPerHost
     }
 
     private const val SETTINGS_FILE_NAME = "app_settings"
     private const val AVATARS_DIR_NAME = "avatars"
+    private const val IMAGE_CACHE_DIR_NAME = "image_cache"
     private const val SETTINGS_KEY_ALIAS = "app_settings_key"
+    private const val MAX_IDLE_CONNECTIONS = 16
+    private const val KEEP_ALIVE_MINUTES = 5L
+    private const val MAX_HTTP_REQUESTS = 64
+    private const val MAX_API_REQUESTS_PER_HOST = 16
+    private const val MAX_MEDIA_REQUESTS_PER_HOST = 16
     private const val CONNECT_TIMEOUT_SECONDS = 15L
     private const val API_READ_TIMEOUT_SECONDS = 30L
     private const val API_WRITE_TIMEOUT_SECONDS = 30L
     private const val MEDIA_READ_TIMEOUT_SECONDS = 60L
+    private const val MEMORY_CACHE_PERCENT = 0.30
+    private const val BACKGROUND_MEMORY_CACHE_PERCENT = 0.25
+    private const val DISK_CACHE_PERCENT = 0.03
+    private const val MIN_DISK_CACHE_BYTES = 32L * 1024 * 1024
+    private const val MAX_DISK_CACHE_BYTES = 256L * 1024 * 1024
+    private const val DEFAULT_CROSSFADE_MILLIS = 120
+    private const val VIDEO_MIN_BUFFER_MS = 15_000
+    private const val VIDEO_MAX_BUFFER_MS = 30_000
+    private const val VIDEO_BUFFER_FOR_PLAYBACK_MS = 1_000
+    private const val VIDEO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_000
     private const val VIDEO_SEEK_INCREMENT_MS = 10_000L
 }

@@ -129,6 +129,40 @@ class AuthInterceptorTest {
         assertNull(targetHeader)
     }
 
+    @Test
+    fun `updates cached origin and bearer header when credentials change`() {
+        val interceptor = AuthInterceptor(config)
+        var sent: Request? = null
+        val client = OkHttpClient.Builder()
+            .addInterceptor(interceptor)
+            .addInterceptor { chain ->
+                sent = chain.request()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("".toResponseBody())
+                    .build()
+            }
+            .build()
+
+        client.newCall(Request.Builder().url("https://photos.example.com/a").build()).execute().close()
+        assertEquals("Bearer secret", sent!!.header(AuthInterceptor.AUTHORIZATION_HEADER))
+
+        config.baseUrl = "https://other.example.com"
+        config.accessToken = "rotated"
+        client.newCall(Request.Builder().url("https://photos.example.com/a").build()).execute().close()
+        assertNull(sent.header(AuthInterceptor.AUTHORIZATION_HEADER))
+        client.newCall(Request.Builder().url("https://other.example.com/a").build()).execute().close()
+        assertEquals("Bearer rotated", sent.header(AuthInterceptor.AUTHORIZATION_HEADER))
+
+        config.baseUrl = null
+        config.accessToken = null
+        client.newCall(Request.Builder().url("https://other.example.com/a").build()).execute().close()
+        assertNull(sent.header(AuthInterceptor.AUTHORIZATION_HEADER))
+    }
+
     private fun readHeader(stream: InputStream, name: String): String? {
         val reader = BufferedReader(InputStreamReader(stream))
         var found: String? = null
