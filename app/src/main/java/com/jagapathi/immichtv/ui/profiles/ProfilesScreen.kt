@@ -29,7 +29,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,9 +60,11 @@ import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.ui.components.ConfirmDialog
 import com.jagapathi.immichtv.ui.components.PinEntryDialog
 import com.jagapathi.immichtv.ui.components.ProfileAvatar
+import com.jagapathi.immichtv.ui.components.rememberAvatarFile
 import com.jagapathi.immichtv.ui.components.SetPinDialog
 import com.jagapathi.immichtv.ui.components.lockoutSeconds
 import com.jagapathi.immichtv.ui.components.toMessage
+import kotlinx.coroutines.delay
 import java.io.File
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -175,7 +179,7 @@ fun ProfilesScreen(
                         showHost = hasMultipleServers
                     )
                     val version = avatarVersions[profile.id] ?: 0L
-                    val avatarFile = remember(profile.id, version) { viewModel.avatarFile(profile.id) }
+                    val avatarFile = rememberAvatarFile(profile.id, version, viewModel::avatarFile)
                     ProfileTile(
                         profile = profile,
                         subtitle = subtitle,
@@ -202,15 +206,31 @@ fun ProfilesScreen(
 
             if (profiles.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(32.dp))
-                if (isBusy && dialog == null) {
-                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                } else if (isManaging) {
-                    Button(onClick = { viewModel.toggleManageMode(false) }) {
-                        Text(stringResource(R.string.done))
+                // Hold a fixed height so switching between the button and spinner doesn't shift the
+                // vertically centered column, and delay the spinner briefly to avoid 1-frame flashes.
+                var showBusySpinner by remember { mutableStateOf(false) }
+                LaunchedEffect(isBusy, dialog) {
+                    if (isBusy && dialog == null) {
+                        delay(BusySpinnerDelayMillis)
+                        showBusySpinner = true
+                    } else {
+                        showBusySpinner = false
                     }
-                } else {
-                    OutlinedButton(onClick = { viewModel.toggleManageMode(true) }) {
-                        Text(stringResource(R.string.manage_profiles))
+                }
+                Box(
+                    modifier = Modifier.height(FooterActionHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (showBusySpinner) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                    } else if (isManaging) {
+                        Button(onClick = { viewModel.toggleManageMode(false) }) {
+                            Text(stringResource(R.string.done))
+                        }
+                    } else {
+                        OutlinedButton(onClick = { viewModel.toggleManageMode(true) }) {
+                            Text(stringResource(R.string.manage_profiles))
+                        }
                     }
                 }
             }
@@ -221,7 +241,7 @@ fun ProfilesScreen(
         is ProfilesDialog.ManageActions -> {
             val latest = profiles.find { it.id == activeDialog.profile.id } ?: activeDialog.profile
             val version = avatarVersions[latest.id] ?: 0L
-            val avatarFile = remember(latest.id, version) { viewModel.avatarFile(latest.id) }
+            val avatarFile = rememberAvatarFile(latest.id, version, viewModel::avatarFile)
             ManageProfileDialog(
                 profile = latest,
                 avatarFile = avatarFile,
@@ -289,6 +309,10 @@ private fun ProfileTile(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+    val focusedBorder = remember(onSurface) { Border(BorderStroke(3.dp, onSurface), shape = CircleShape) }
+
     Column(
         modifier = Modifier
             .width(136.dp)
@@ -297,20 +321,26 @@ private fun ProfileTile(
     ) {
         Box(contentAlignment = Alignment.BottomEnd) {
             Surface(
-                onClick = onClick,
-                enabled = enabled,
+                // Guard in onClick instead of toggling enabled=false while busy so tv-material
+                // doesn't dim the tile, drop scale, or flash its square focusedDisabledBorder.
+                onClick = { if (enabled) onClick() },
                 interactionSource = interactionSource,
                 shape = ClickableSurfaceDefaults.shape(CircleShape),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+                scale = ClickableSurfaceDefaults.scale(
+                    focusedScale = 1.08f,
+                    pressedScale = 1.08f,
+                    focusedDisabledScale = 1.08f
+                ),
                 border = ClickableSurfaceDefaults.border(
-                    focusedBorder = Border(
-                        BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface),
-                        shape = CircleShape
-                    )
+                    focusedBorder = focusedBorder,
+                    pressedBorder = focusedBorder,
+                    focusedDisabledBorder = focusedBorder
                 ),
                 colors = ClickableSurfaceDefaults.colors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                    containerColor = surfaceVariant,
+                    focusedContainerColor = surfaceVariant,
+                    pressedContainerColor = surfaceVariant,
+                    disabledContainerColor = surfaceVariant
                 ),
                 modifier = modifier.size(116.dp)
             ) {
@@ -384,6 +414,9 @@ private fun AddProfileTile(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val focusedBorder = remember(onSurface) { Border(BorderStroke(3.dp, onSurface), shape = CircleShape) }
+
     Column(
         modifier = Modifier
             .width(136.dp)
@@ -391,22 +424,26 @@ private fun AddProfileTile(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Surface(
-            onClick = onClick,
-            enabled = enabled,
+            onClick = { if (enabled) onClick() },
             interactionSource = interactionSource,
             shape = ClickableSurfaceDefaults.shape(CircleShape),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+            scale = ClickableSurfaceDefaults.scale(
+                focusedScale = 1.08f,
+                pressedScale = 1.08f,
+                focusedDisabledScale = 1.08f
+            ),
             border = ClickableSurfaceDefaults.border(
-                focusedBorder = Border(
-                    BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface),
-                    shape = CircleShape
-                )
+                focusedBorder = focusedBorder,
+                pressedBorder = focusedBorder,
+                focusedDisabledBorder = focusedBorder
             ),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                focusedContainerColor = MaterialTheme.colorScheme.onSurface,
-                focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface
+                focusedContainerColor = onSurface,
+                focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                pressedContainerColor = onSurface,
+                pressedContentColor = MaterialTheme.colorScheme.inverseOnSurface
             ),
             modifier = Modifier.size(116.dp)
         ) {
@@ -587,3 +624,6 @@ private fun profileSubtitle(
     }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
+
+private val FooterActionHeight = 48.dp
+private const val BusySpinnerDelayMillis = 150L

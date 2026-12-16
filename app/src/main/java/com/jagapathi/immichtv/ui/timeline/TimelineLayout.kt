@@ -1,10 +1,13 @@
 package com.jagapathi.immichtv.ui.timeline
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import com.jagapathi.immichtv.ui.components.GridRows
 import java.time.LocalDate
 import java.time.YearMonth
 
 /** One month of a timeline. [assets] stays null until the month has been loaded. */
+@Immutable
 data class TimelineMonth(
     /** The server's id for the month, passed back when loading its assets. */
     val bucket: String,
@@ -17,26 +20,33 @@ data class TimelineMonth(
 }
 
 /** The [index]-th asset of the [month]-th month. */
+@Immutable
 data class AssetPosition(val month: Int, val index: Int)
 
 /** A cell of the timeline grid. */
+@Immutable
 sealed interface TimelineItem {
     val key: String
 
+    @Immutable
     data class MonthHeader(val yearMonth: YearMonth, override val key: String) : TimelineItem, TimelineRow
 
+    @Immutable
     data class DayHeader(val date: LocalDate, override val key: String) : TimelineItem, TimelineRow
 
     /** A photo, or a placeholder while its month loads ([asset] is null). */
+    @Immutable
     data class Tile(val position: AssetPosition, val asset: TimelineAsset?, override val key: String) : TimelineItem
 }
 
 /** A row of the timeline grid: a month's or a day's header, or a [TileRow]. */
+@Immutable
 sealed interface TimelineRow {
     val key: String
 }
 
 /** Up to a row's worth of one day's tiles, or of the placeholders of a month that hasn't loaded. */
+@Immutable
 data class TileRow(val tiles: List<TimelineItem.Tile>, override val key: String) : TimelineRow
 
 /**
@@ -45,11 +55,14 @@ data class TileRow(val tiles: List<TimelineItem.Tile>, override val key: String)
  * month's until it has loaded, start in the first column.
  *
  * The grid is listed both cell by cell ([items]) and row by row ([rows]). The timeline shows it a
- * row at a time, which is much cheaper to scroll than a lazy grid of single photos.
+ * row at a time, which is much cheaper to scroll than a lazy grid of single photos. Unloaded months
+ * are represented purely by their count and bucket id so opening a library with tens of thousands
+ * of photos does not allocate placeholder tile objects, keys, or offset arrays up front.
  *
  * Tile keys depend only on the asset's position, so a placeholder turns into its photo in place
  * when the month finishes loading.
  */
+@Stable
 class TimelineLayout(
     val months: List<TimelineMonth>,
     val columns: Int,
@@ -68,12 +81,25 @@ class TimelineLayout(
     /** Number of assets on the whole timeline. */
     val assetCount: Int
 
+    /**
+     * Normalized vertical start position (0..1) of each month on the scrubber rail. Reused from
+     * [previous] when month sizes did not change so loading a month won't redraw the rail or labels.
+     */
+    val monthTops: FloatArray
+
     private val cachedGridRows: GridRows<AssetPosition> by lazy {
-        GridRows(columns, items.size, cellAt = { (items[it] as? TimelineItem.Tile)?.position }, indexOf = ::itemIndexOf)
+        GridRows(
+            columns = columns,
+            itemCount = totalItems,
+            cellAt = ::tilePositionAt,
+            indexOf = ::itemIndexOf,
+            runStartAt = ::runStartOf
+        )
     }
 
     init {
         val canReuse = previous != null && previous.columns == columns && previous.months.size == months.size
+        var sameMonthSizes = previous != null && previous.months.size == months.size
         var itemOffset = 0
         var rowOffset = 0
         var total = 0
@@ -82,13 +108,24 @@ class TimelineLayout(
             monthItems[m] = itemOffset
             monthRows[m] = rowOffset
             assetsBefore[m] = total
+            if (sameMonthSizes && previous!!.months[m].size != month.size) {
+                sameMonthSizes = false
+            }
             val slice = if (canReuse && previous.months[m].sameContentAs(month)) {
                 previous.slices[m]
+            } else if (month.assets == null) {
+                UnloadedMonthSlice(
+                    monthIndex = m,
+                    bucket = month.bucket,
+                    monthHeader = TimelineItem.MonthHeader(month.yearMonth, "month:${month.bucket}"),
+                    count = month.count.coerceAtLeast(0),
+                    columns = columns
+                )
             } else {
-                buildSlice(m, month, columns)
+                buildLoadedSlice(m, month, columns)
             }
-            itemOffset += slice.items.size
-            rowOffset += slice.rows.size
+            itemOffset += slice.itemCount
+            rowOffset += slice.rowCount
             total += month.size
             slice
         }
@@ -96,12 +133,19 @@ class TimelineLayout(
         totalRows = rowOffset
         assetCount = total
 
+        monthTops = if (sameMonthSizes && previous != null) {
+            previous.monthTops
+        } else {
+            val denom = total.coerceAtLeast(1).toFloat()
+            FloatArray(months.size) { m -> assetsBefore[m] / denom }
+        }
+
         items = object : AbstractList<TimelineItem>(), RandomAccess {
             override val size: Int get() = totalItems
             override fun get(index: Int): TimelineItem {
                 if (index !in 0 until totalItems) throw IndexOutOfBoundsException("Index $index out of $totalItems")
                 val m = indexBucket(monthItems, index)
-                return slices[m].items[index - monthItems[m]]
+                return slices[m].itemAt(index - monthItems[m])
             }
         }
         rows = object : AbstractList<TimelineRow>(), RandomAccess {
@@ -109,9 +153,24 @@ class TimelineLayout(
             override fun get(index: Int): TimelineRow {
                 if (index !in 0 until totalRows) throw IndexOutOfBoundsException("Index $index out of $totalRows")
                 val m = indexBucket(monthRows, index)
-                return slices[m].rows[index - monthRows[m]]
+                return slices[m].rowAt(index - monthRows[m])
             }
         }
+    }
+
+    /** Key of the row at [rowIndex], computed without materializing a [TileRow] for unloaded months. */
+    fun rowKey(rowIndex: Int): String {
+        val m = indexBucket(monthRows, rowIndex)
+        return slices[m].rowKeyAt(rowIndex - monthRows[m])
+    }
+
+    /**
+     * Recycling type for `LazyColumn`: month header (0), day header (1), full tile row (2), or
+     * partial tile row (3). Keeping full rows separate avoids recycling a 1-tile row into a 7-tile row.
+     */
+    fun rowContentType(rowIndex: Int): Int {
+        val m = indexBucket(monthRows, rowIndex)
+        return slices[m].rowContentTypeAt(rowIndex - monthRows[m])
     }
 
     /** The row of the [month]-th month's header. */
@@ -119,17 +178,17 @@ class TimelineLayout(
 
     /** The cell of the asset at [position], or null if there's no such asset (e.g. an empty month). */
     fun itemIndexOf(position: AssetPosition): Int? {
-        val offset = slices.getOrNull(position.month)?.tileItemOffsets?.getOrNull(position.index) ?: return null
+        val offset = slices.getOrNull(position.month)?.tileItemOffset(position.index) ?: return null
         return monthItems[position.month] + offset
     }
 
     /** The row of the asset at [position], or null if there's no such asset (e.g. an empty month). */
     fun rowIndexOf(position: AssetPosition): Int? {
-        val offset = slices.getOrNull(position.month)?.tileRowOffsets?.getOrNull(position.index) ?: return null
+        val offset = slices.getOrNull(position.month)?.tileRowOffset(position.index) ?: return null
         return monthRows[position.month] + offset
     }
 
-    fun tileKey(position: AssetPosition): String = tileKey(months[position.month], position.index)
+    fun tileKey(position: AssetPosition): String = tileKey(months[position.month].bucket, position.index)
 
     /** The month that the row at [rowIndex] belongs to. */
     fun monthAt(rowIndex: Int): Int {
@@ -141,7 +200,7 @@ class TimelineLayout(
     fun progressInMonth(rowIndex: Int): Float {
         val month = monthAt(rowIndex)
         val start = monthRows.getOrElse(month) { return 0f }
-        val end = monthRows.getOrElse(month + 1) { rows.size }
+        val end = monthRows.getOrElse(month + 1) { totalRows }
         return ((rowIndex - start).toFloat() / (end - start)).coerceIn(0f, 1f)
     }
 
@@ -185,15 +244,115 @@ class TimelineLayout(
     /** Finds the tiles above and below each other, for moving focus up and down the grid. */
     internal fun gridRows(): GridRows<AssetPosition> = cachedGridRows
 
-    private class MonthSlice(
-        val items: List<TimelineItem>,
-        val rows: List<TimelineRow>,
-        val tileItemOffsets: IntArray,
-        val tileRowOffsets: IntArray
-    )
+    private fun tilePositionAt(itemIndex: Int): AssetPosition? {
+        val m = indexBucket(monthItems, itemIndex)
+        return slices[m].tilePositionAt(itemIndex - monthItems[m])
+    }
+
+    private fun runStartOf(itemIndex: Int): Int {
+        val m = indexBucket(monthItems, itemIndex)
+        val monthStart = monthItems[m]
+        return monthStart + slices[m].runStartAt(itemIndex - monthStart)
+    }
+
+    private sealed interface MonthSlice {
+        val itemCount: Int
+        val rowCount: Int
+        fun itemAt(localIndex: Int): TimelineItem
+        fun rowAt(localIndex: Int): TimelineRow
+        fun rowKeyAt(localIndex: Int): String
+        fun rowContentTypeAt(localIndex: Int): Int
+        fun tilePositionAt(localIndex: Int): AssetPosition?
+        fun tileItemOffset(assetIndex: Int): Int?
+        fun tileRowOffset(assetIndex: Int): Int?
+        fun runStartAt(localIndex: Int): Int
+    }
+
+    private class LoadedMonthSlice(
+        private val items: List<TimelineItem>,
+        private val rows: List<TimelineRow>,
+        private val tileItemOffsets: IntArray,
+        private val tileRowOffsets: IntArray,
+        private val itemRunStarts: IntArray,
+        private val columns: Int
+    ) : MonthSlice {
+        override val itemCount: Int get() = items.size
+        override val rowCount: Int get() = rows.size
+        override fun itemAt(localIndex: Int): TimelineItem = items[localIndex]
+        override fun rowAt(localIndex: Int): TimelineRow = rows[localIndex]
+        override fun rowKeyAt(localIndex: Int): String = rows[localIndex].key
+        override fun rowContentTypeAt(localIndex: Int): Int = when (val row = rows[localIndex]) {
+            is TimelineItem.MonthHeader -> CONTENT_TYPE_MONTH
+            is TimelineItem.DayHeader -> CONTENT_TYPE_DAY
+            is TileRow -> if (row.tiles.size == columns) CONTENT_TYPE_FULL_ROW else CONTENT_TYPE_PARTIAL_ROW
+        }
+
+        override fun tilePositionAt(localIndex: Int): AssetPosition? = (items[localIndex] as? TimelineItem.Tile)?.position
+        override fun tileItemOffset(assetIndex: Int): Int? =
+            if (assetIndex in tileItemOffsets.indices) tileItemOffsets[assetIndex] else null
+
+        override fun tileRowOffset(assetIndex: Int): Int? =
+            if (assetIndex in tileRowOffsets.indices) tileRowOffsets[assetIndex] else null
+
+        override fun runStartAt(localIndex: Int): Int = itemRunStarts[localIndex]
+    }
+
+    private class UnloadedMonthSlice(
+        private val monthIndex: Int,
+        private val bucket: String,
+        private val monthHeader: TimelineItem.MonthHeader,
+        private val count: Int,
+        private val columns: Int
+    ) : MonthSlice {
+        override val itemCount: Int = 1 + count
+        override val rowCount: Int = if (count == 0) 1 else 1 + (count + columns - 1) / columns
+
+        override fun itemAt(localIndex: Int): TimelineItem {
+            if (localIndex == 0) return monthHeader
+            val assetIndex = localIndex - 1
+            return TimelineItem.Tile(AssetPosition(monthIndex, assetIndex), null, tileKey(bucket, assetIndex))
+        }
+
+        override fun rowAt(localIndex: Int): TimelineRow {
+            if (localIndex == 0) return monthHeader
+            val start = (localIndex - 1) * columns
+            val size = minOf(columns, count - start)
+            val tiles = ArrayList<TimelineItem.Tile>(size)
+            for (offset in 0 until size) {
+                val assetIndex = start + offset
+                tiles.add(TimelineItem.Tile(AssetPosition(monthIndex, assetIndex), null, tileKey(bucket, assetIndex)))
+            }
+            return TileRow(tiles, "row:${tiles[0].key}")
+        }
+
+        override fun rowKeyAt(localIndex: Int): String =
+            if (localIndex == 0) monthHeader.key else "row:asset:$bucket:${(localIndex - 1) * columns}"
+
+        override fun rowContentTypeAt(localIndex: Int): Int = when {
+            localIndex == 0 -> CONTENT_TYPE_MONTH
+            count - (localIndex - 1) * columns >= columns -> CONTENT_TYPE_FULL_ROW
+            else -> CONTENT_TYPE_PARTIAL_ROW
+        }
+
+        override fun tilePositionAt(localIndex: Int): AssetPosition? =
+            if (localIndex in 1..count) AssetPosition(monthIndex, localIndex - 1) else null
+
+        override fun tileItemOffset(assetIndex: Int): Int? =
+            if (assetIndex in 0 until count) assetIndex + 1 else null
+
+        override fun tileRowOffset(assetIndex: Int): Int? =
+            if (assetIndex in 0 until count) 1 + assetIndex / columns else null
+
+        override fun runStartAt(localIndex: Int): Int = if (localIndex > 0) 1 else 0
+    }
 
     private companion object {
-        fun tileKey(month: TimelineMonth, index: Int) = "asset:${month.bucket}:$index"
+        const val CONTENT_TYPE_MONTH = 0
+        const val CONTENT_TYPE_DAY = 1
+        const val CONTENT_TYPE_FULL_ROW = 2
+        const val CONTENT_TYPE_PARTIAL_ROW = 3
+
+        fun tileKey(bucket: String, index: Int) = "asset:$bucket:$index"
 
         fun TimelineMonth.sameContentAs(other: TimelineMonth) =
             bucket == other.bucket && yearMonth == other.yearMonth && count == other.count && assets === other.assets
@@ -203,44 +362,58 @@ class TimelineLayout(
             return if (found >= 0) found else -found - 2
         }
 
-        fun buildSlice(monthIndex: Int, month: TimelineMonth, columns: Int): MonthSlice {
-            val cells = ArrayList<TimelineItem>(month.size + 1)
-            val lines = ArrayList<TimelineRow>()
+        fun buildLoadedSlice(monthIndex: Int, month: TimelineMonth, columns: Int): LoadedMonthSlice {
+            val assets = month.assets!!
+            val bucket = month.bucket
+            val cells = ArrayList<TimelineItem>(assets.size + 32)
+            val lines = ArrayList<TimelineRow>(assets.size / columns + 32)
             val row = ArrayList<TimelineItem.Tile>(columns)
-            val tileItemOffsets = IntArray(month.size)
-            val tileRowOffsets = IntArray(month.size)
+            val tileItemOffsets = IntArray(assets.size)
+            val tileRowOffsets = IntArray(assets.size)
 
             fun endRow() {
                 if (row.isEmpty()) return
-                for (tile in row) tileRowOffsets[tile.position.index] = lines.size
-                lines += TileRow(row.toList(), "row:${row[0].key}")
+                val rowIndex = lines.size
+                for (k in 0 until row.size) tileRowOffsets[row[k].position.index] = rowIndex
+                lines.add(TileRow(ArrayList(row), "row:${row[0].key}"))
                 row.clear()
             }
 
-            val monthHeader = TimelineItem.MonthHeader(month.yearMonth, "month:${month.bucket}")
-            cells += monthHeader
-            lines += monthHeader
+            val monthHeader = TimelineItem.MonthHeader(month.yearMonth, "month:$bucket")
+            cells.add(monthHeader)
+            lines.add(monthHeader)
 
             var day: LocalDate? = null
-            for (i in 0 until month.size) {
-                val asset = month.assets?.get(i)
-                val assetDay = asset?.takenAt?.toLocalDate()
-                if (assetDay != null && assetDay != day) {
+            for (i in 0 until assets.size) {
+                val asset = assets[i]
+                val assetDay = asset.takenAt.toLocalDate()
+                if (assetDay != day) {
                     day = assetDay
                     endRow()
                     // Include the asset index so mixed-timezone runs of the same date never share a LazyColumn key.
-                    val dayHeader = TimelineItem.DayHeader(assetDay, "day:${month.bucket}:$i")
-                    cells += dayHeader
-                    lines += dayHeader
+                    val dayHeader = TimelineItem.DayHeader(assetDay, "day:$bucket:$i")
+                    cells.add(dayHeader)
+                    lines.add(dayHeader)
                 }
                 tileItemOffsets[i] = cells.size
-                val tile = TimelineItem.Tile(AssetPosition(monthIndex, i), asset, tileKey(month, i))
-                cells += tile
-                row += tile
+                val tile = TimelineItem.Tile(AssetPosition(monthIndex, i), asset, tileKey(bucket, i))
+                cells.add(tile)
+                row.add(tile)
                 if (row.size == columns) endRow()
             }
             endRow()
-            return MonthSlice(cells, lines, tileItemOffsets, tileRowOffsets)
+
+            val itemRunStarts = IntArray(cells.size)
+            var currentRunStart = 0
+            for (i in 0 until cells.size) {
+                if (cells[i] is TimelineItem.Tile) {
+                    if (i > 0 && cells[i - 1] !is TimelineItem.Tile) currentRunStart = i
+                    itemRunStarts[i] = currentRunStart
+                } else {
+                    itemRunStarts[i] = i
+                }
+            }
+            return LoadedMonthSlice(cells, lines, tileItemOffsets, tileRowOffsets, itemRunStarts, columns)
         }
     }
 }

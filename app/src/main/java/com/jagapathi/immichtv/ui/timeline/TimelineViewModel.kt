@@ -39,7 +39,7 @@ import java.time.format.DateTimeParseException
 sealed interface TimelineUiState {
     data object Loading : TimelineUiState
     data class Error(val message: String) : TimelineUiState
-    data class Ready(val layout: TimelineLayout, val loadId: Int = 0) : TimelineUiState
+    data class Ready(val layout: TimelineLayout, val loadId: Int = 0, val apiBaseUrl: String = "") : TimelineUiState
 }
 
 /**
@@ -63,7 +63,7 @@ class TimelineViewModel @AssistedInject constructor(
     private sealed interface Months {
         data object Loading : Months
         data class Error(val message: String) : Months
-        data class Loaded(val loadId: Int, val serverUrl: String, val months: List<TimelineMonth>) : Months
+        data class Loaded(val loadId: Int, val apiBaseUrl: String, val months: List<TimelineMonth>) : Months
     }
 
     private val months = MutableStateFlow<Months>(Months.Loading)
@@ -93,7 +93,7 @@ class TimelineViewModel @AssistedInject constructor(
                         val layout = TimelineLayout(months.months, TimelineDefaults.Columns, previous = previous)
                         lastLayout = layout
                         lastLoadId = months.loadId
-                        TimelineUiState.Ready(layout, months.loadId)
+                        TimelineUiState.Ready(layout, months.loadId, months.apiBaseUrl)
                     }
                 }
             }
@@ -125,8 +125,9 @@ class TimelineViewModel @AssistedInject constructor(
     private suspend fun loadBuckets() {
         months.value = try {
             val serverUrl = apiService.baseUrl ?: throw IllegalStateException("Server URL not configured")
+            val apiBaseUrl = ImmichApiService.apiBaseUrl(serverUrl)
             val buckets = apiService.getTimeBuckets(query)
-            Months.Loaded(++nextLoadId, serverUrl, buckets.mapNotNull { it.toTimelineMonth() })
+            Months.Loaded(++nextLoadId, apiBaseUrl, buckets.mapNotNull { it.toTimelineMonth() })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -187,21 +188,21 @@ class TimelineViewModel @AssistedInject constructor(
         }
     }
 
-    fun thumbnailUrl(assetId: String): String? = assetUrl(assetId, ThumbnailSize.Thumbnail)
+    fun thumbnailUrl(assetId: String): String? =
+        loadedApiBaseUrl()?.let { "$it/assets/$assetId/thumbnail?size=${ThumbnailSize.Thumbnail.value}" }
 
-    fun previewUrl(assetId: String): String? = assetUrl(assetId, ThumbnailSize.Preview)
+    fun previewUrl(assetId: String): String? =
+        loadedApiBaseUrl()?.let { "$it/assets/$assetId/thumbnail?size=${ThumbnailSize.Preview.value}" }
 
     fun videoUrl(assetId: String): String? =
-        loadedServerUrl()?.let { apiService.getVideoPlaybackUrl(assetId, it) }
+        loadedApiBaseUrl()?.let { "$it/assets/$assetId/video/playback" }
 
     /** A player for [videoUrl]s. The caller releases it when done. */
     fun createVideoPlayer(): Player = videoPlayerFactory.create()
 
-    private fun assetUrl(assetId: String, size: ThumbnailSize): String? =
-        loadedServerUrl()?.let { apiService.getAssetThumbnailUrl(assetId, size, it) }
-
-    // URLs use the server the timeline was loaded from, so a logout can't break them mid-frame.
-    private fun loadedServerUrl(): String? = (months.value as? Months.Loaded)?.serverUrl
+    // URLs use the normalized API base the timeline was loaded from, so a logout can't break them
+    // mid-frame and every tile avoids re-trimming and normalizing the server URL.
+    private fun loadedApiBaseUrl(): String? = (months.value as? Months.Loaded)?.apiBaseUrl
 
     private companion object {
         const val TAG = "TimelineViewModel"

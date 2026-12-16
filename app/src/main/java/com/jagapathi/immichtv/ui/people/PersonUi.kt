@@ -1,10 +1,12 @@
 package com.jagapathi.immichtv.ui.people
 
+import androidx.compose.runtime.Immutable
 import com.jagapathi.immichtv.model.ImmichPersonResponseDto
 import com.jagapathi.immichtv.model.TimelineQuery
 import java.time.LocalDate
 
 /** A person as the People tab and the person page show them. */
+@Immutable
 data class PersonUi(
     val id: String,
     val name: String,

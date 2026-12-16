@@ -262,4 +262,53 @@ class TimelineLayoutTest {
             walk(AssetPosition(1, 3), column = 0, step = GridRows<AssetPosition>::above)
         )
     }
+
+    @Test
+    fun `rowKey, rowContentType, and monthTops stay consistent across lazy unloaded and loaded months`() {
+        for (i in gridLayout.rows.indices) {
+            val row = gridLayout.rows[i]
+            assertEquals(row.key, gridLayout.rowKey(i))
+            val expectedType = when (row) {
+                is TimelineItem.MonthHeader -> 0
+                is TimelineItem.DayHeader -> 1
+                is TileRow -> if (row.tiles.size == 3) 2 else 3
+            }
+            assertEquals(expectedType, gridLayout.rowContentType(i))
+        }
+
+        val before = TimelineLayout(listOf(may, april), columns = 7)
+        val sameCount = TimelineLayout(
+            listOf(may, april.copy(assets = listOf(asset("d", 9, 4), asset("e", 1, 4)))),
+            columns = 7,
+            previous = before
+        )
+        assertSame(before.monthTops, sameCount.monthTops)
+
+        val changedCount = TimelineLayout(
+            listOf(may, april.copy(assets = listOf(asset("d", 9, 4)))),
+            columns = 7,
+            previous = before
+        )
+        assertTrue(before.monthTops !== changedCount.monthTops)
+        assertEquals(0f, changedCount.monthTops[0], 0f)
+        assertEquals(3f / 4f, changedCount.monthTops[1], 1e-6f)
+    }
+
+    @Test
+    fun `handles large unloaded libraries without materializing tiles`() {
+        val hugeMonths = List(100) { m ->
+            val ym = YearMonth.of(2026, 12).minusMonths(m.toLong())
+            TimelineMonth(bucket = "$ym-01", yearMonth = ym, count = 1_000)
+        }
+        val layout = TimelineLayout(hugeMonths, columns = 7)
+        assertEquals(100_000, layout.assetCount)
+        assertEquals("row:asset:2026-12-01:994", layout.rowKey(143))
+        assertEquals(3, layout.rowContentType(143)) // 1000 - 142*7 = 6 < 7
+        assertEquals(2, layout.rowContentType(142))
+
+        val lastInFirstMonth = AssetPosition(0, 999)
+        assertEquals(5, layout.gridRows().columnOf(lastInFirstMonth))
+        assertEquals(AssetPosition(0, 992), layout.gridRows().above(lastInFirstMonth, 5))
+        assertEquals(AssetPosition(1, 5), layout.gridRows().below(lastInFirstMonth, 5))
+    }
 }

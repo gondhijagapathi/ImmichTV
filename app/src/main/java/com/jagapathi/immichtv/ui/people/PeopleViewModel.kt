@@ -8,6 +8,7 @@ import com.jagapathi.immichtv.network.ImmichApiService
 import com.jagapathi.immichtv.network.toUserMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 sealed interface PeopleUiState {
@@ -49,8 +51,11 @@ class PeopleViewModel @Inject constructor(
 
     private suspend fun loadPeople(): PeopleUiState = try {
         val serverUrl = apiService.baseUrl ?: throw IllegalStateException("Server URL not configured")
-        val people = apiService.getAllPeople().listedPeople().map { person ->
-            person.toPersonUi(apiService.getPersonThumbnailUrl(person.id, person.updatedAt, serverUrl))
+        val raw = apiService.getAllPeople()
+        val people = withContext(Dispatchers.Default) {
+            raw.listedPeople().map { person ->
+                person.toPersonUi(apiService.getPersonThumbnailUrl(person.id, person.updatedAt, serverUrl))
+            }
         }
         PeopleUiState.Ready(people)
     } catch (e: CancellationException) {

@@ -1,9 +1,12 @@
 package com.jagapathi.immichtv.model
 
+import androidx.compose.runtime.Immutable
+
 /**
  * Which assets a timeline shows. The fields are the filters of Immich's timeline endpoints, so the
  * same timeline UI can show the whole library, an album, a person, or favorites.
  */
+@Immutable
 data class TimelineQuery(
     val albumId: String? = null,
     val personId: String? = null,

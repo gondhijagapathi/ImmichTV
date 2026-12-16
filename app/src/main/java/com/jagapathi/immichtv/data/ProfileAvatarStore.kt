@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Stores each signed-in profile's avatar in app-private storage so the profile picker can display
@@ -16,6 +17,7 @@ import java.security.MessageDigest
  */
 class ProfileAvatarStore(private val directory: File) {
 
+    private val fileNames = ConcurrentHashMap<String, String>()
     private val _versions = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     /** Increments per profile ID whenever its cached avatar is saved or removed, to refresh Coil keys. */
@@ -63,9 +65,9 @@ class ProfileAvatarStore(private val directory: File) {
 
     private fun fileFor(profileId: String): File = File(directory, fileNameFor(profileId))
 
-    private fun fileNameFor(profileId: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(profileId.toByteArray(Charsets.UTF_8))
-        return buildString(digest.size * 2 + 4) {
+    private fun fileNameFor(profileId: String): String = fileNames.computeIfAbsent(profileId) { id ->
+        val digest = MessageDigest.getInstance("SHA-256").digest(id.toByteArray(Charsets.UTF_8))
+        buildString(digest.size * 2 + 4) {
             for (byte in digest) {
                 val value = byte.toInt() and 0xFF
                 append(HEX[value ushr 4])

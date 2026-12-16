@@ -1,9 +1,11 @@
 package com.jagapathi.immichtv.ui.timeline
 
+import android.os.Build
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusEventModifierNode
 import androidx.compose.ui.focus.FocusState
@@ -65,6 +67,9 @@ private class FocusGrowthNode(var focusedGrowth: Dp) :
     private var isFocused = false
     // From 0 at rest to 1 when fully grown.
     private var growth = 0f
+    // Read inside placeWithLayer's graphicsLayer block on API 29+ so scale updates skip draw().
+    private val growthState = mutableFloatStateOf(0f)
+    private var isLayerActive = false
     private var animation: Job? = null
 
     override fun onFocusEvent(focusState: FocusState) {
@@ -75,26 +80,56 @@ private class FocusGrowthNode(var focusedGrowth: Dp) :
         // Focus can also change as the cell leaves the grid.
         if (!isAttached) {
             growth = target
+            growthState.floatValue = target
+            isLayerActive = false
             return
         }
-        // The z-index changes, so the enlarged cell is drawn over its neighbours.
+        val useLayer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        if (useLayer && (isFocused || growth > 0f)) isLayerActive = true
+        // The z-index (and on API 29+, whether the layer is active) changes.
         invalidatePlacement()
         animation = coroutineScope.launch {
             animate(growth, target, animationSpec = if (isFocused) FocusSpec else UnfocusSpec) { value, _ ->
                 growth = value
-                invalidateDraw()
+                if (useLayer) {
+                    growthState.floatValue = value
+                } else {
+                    invalidateDraw()
+                }
+            }
+            if (useLayer && !isFocused && growth == 0f && isLayerActive) {
+                isLayerActive = false
+                if (isAttached) invalidatePlacement()
             }
         }
     }
 
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
         val placeable = measurable.measure(constraints)
+        val z = if (isFocused) 1f else 0f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && (isFocused || isLayerActive)) {
+            val extent = maxOf(placeable.width, placeable.height)
+            if (extent > 0) {
+                val maxScaleDelta = 2f * focusedGrowth.toPx() / extent
+                return layout(placeable.width, placeable.height) {
+                    placeable.placeWithLayer(0, 0, zIndex = z) {
+                        val factor = 1f + growthState.floatValue * maxScaleDelta
+                        scaleX = factor
+                        scaleY = factor
+                    }
+                }
+            }
+        }
         return layout(placeable.width, placeable.height) {
-            placeable.place(0, 0, zIndex = if (isFocused) 1f else 0f)
+            placeable.place(0, 0, zIndex = z)
         }
     }
 
     override fun ContentDrawScope.draw() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            drawContent()
+            return
+        }
         val extent = size.maxDimension
         if (growth == 0f || extent == 0f) {
             drawContent()
@@ -107,7 +142,9 @@ private class FocusGrowthNode(var focusedGrowth: Dp) :
     override fun onReset() {
         animation?.cancel()
         isFocused = false
+        isLayerActive = false
         growth = 0f
+        growthState.floatValue = 0f
     }
 }
 
@@ -115,12 +152,17 @@ private data class FocusBorderElement(val border: BorderStroke, val shape: Shape
     override fun create() = FocusBorderNode(border, shape)
 
     override fun update(node: FocusBorderNode) {
+        var changed = false
         if (node.shape != shape) {
             node.shape = shape
             node.invalidateOutline()
+            changed = true
         }
-        node.border = border
-        if (node.isAttached) node.invalidateDraw()
+        if (node.border != border) {
+            node.border = border
+            changed = true
+        }
+        if (changed && node.isAttached) node.invalidateDrawIfFocused()
     }
 
     override fun InspectorInfo.inspectableProperties() {
@@ -135,9 +177,15 @@ private class FocusBorderNode(var border: BorderStroke, var shape: Shape) : Modi
     private var cachedOutline: Outline? = null
     private var cachedSize = Size.Unspecified
     private var cachedLayoutDirection: LayoutDirection? = null
+    private var cachedStroke: Stroke? = null
+    private var cachedStrokeWidthPx = Float.NaN
 
     fun invalidateOutline() {
         cachedOutline = null
+    }
+
+    fun invalidateDrawIfFocused() {
+        if (isFocused) invalidateDraw()
     }
 
     override fun onFocusEvent(focusState: FocusState) {
@@ -155,7 +203,13 @@ private class FocusBorderNode(var border: BorderStroke, var shape: Shape) : Modi
                     cachedSize = size
                     cachedLayoutDirection = layoutDirection
                 }
-            drawOutline(outline, border.brush, style = Stroke(border.width.toPx()))
+            val widthPx = border.width.toPx()
+            val stroke = cachedStroke?.takeIf { cachedStrokeWidthPx == widthPx }
+                ?: Stroke(widthPx).also {
+                    cachedStroke = it
+                    cachedStrokeWidthPx = widthPx
+                }
+            drawOutline(outline, border.brush, style = stroke)
         }
     }
 

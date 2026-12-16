@@ -2,6 +2,7 @@ package com.jagapathi.immichtv.ui.main
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -25,11 +26,11 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Surface
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.ui.albums.AlbumsScreen
 import com.jagapathi.immichtv.ui.components.ConfirmDialog
+import com.jagapathi.immichtv.ui.components.rememberAvatarFile
 import com.jagapathi.immichtv.ui.main.components.MainNavItem
 import com.jagapathi.immichtv.ui.main.components.TopNavigationBar
 import com.jagapathi.immichtv.ui.people.PeopleScreen
@@ -76,12 +77,10 @@ fun MainScreen(
     }
 
     val avatarVersion = activeProfile?.id?.let { avatarVersions[it] } ?: 0L
-    val avatarFile = remember(activeProfile?.id, avatarVersion) {
-        activeProfile?.id?.let { viewModel.avatarFile(it) }
-    }
+    val avatarFile = rememberAvatarFile(activeProfile?.id, avatarVersion, viewModel::avatarFile)
 
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Column {
+    // MainActivity already wraps NavGraph in an opaque full-screen Surface.
+    Column(modifier = Modifier.fillMaxSize()) {
             Box(Modifier.focusGroup().focusRestorer()) {
                 TopNavigationBar(
                     selectedItem = selectedTab,
@@ -111,7 +110,8 @@ fun MainScreen(
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
-                        fadeIn().togetherWith(fadeOut())
+                        (fadeIn(tween(TabFadeInMillis)) togetherWith fadeOut(tween(TabFadeOutMillis)))
+                            .using(sizeTransform = null)
                     },
                     label = "SectionTransition"
                 ) { targetTab ->
@@ -136,7 +136,6 @@ fun MainScreen(
                     }
                 }
             }
-        }
     }
 
     if (showLogoutDialog) {
@@ -179,3 +178,6 @@ private fun TabContent(
         )
     }
 }
+
+private const val TabFadeInMillis = 120
+private const val TabFadeOutMillis = 90

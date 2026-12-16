@@ -1,6 +1,9 @@
 package com.jagapathi.immichtv.util
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
 
@@ -60,5 +63,15 @@ class ThumbHashTest {
     @Test
     fun `reports the approximate aspect ratio`() {
         assertEquals(7f / 5f, ThumbHash.approximateAspectRatio(Base64.getDecoder().decode("3wcKPZqAh4dweIh4iHiIiIBwCPh4")))
+    }
+
+    @Test
+    fun `tracks alpha flag and stays deterministic across cached decodes`() {
+        val opaque1 = decode("3wcKPZqAh4dweIh4iHiIiIBwCPh4")
+        val alpha = decode("2naFHQ5YRoUwmIh4h0YwaPR8j4V4eIiIiA==")
+        val opaque2 = decode("3wcKPZqAh4dweIh4iHiIiIBwCPh4")
+        assertFalse(opaque1.hasAlpha)
+        assertTrue(alpha.hasAlpha)
+        assertArrayEquals(opaque1.argb, opaque2.argb)
     }
 }

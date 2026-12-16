@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,10 +24,25 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.jagapathi.immichtv.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.absoluteValue
 
-// Muted saturated colors that all keep strong contrast with white initials on light and dark themes.
+private val WhitespaceRegex = Regex("\\s+")
+
+/** Resolves a cached profile avatar file on [Dispatchers.IO] so composition never blocks on `stat()`. */
+@Composable
+fun rememberAvatarFile(
+    profileId: String?,
+    avatarVersion: Long,
+    lookup: (String) -> File?
+): File? {
+    val file by produceState<File?>(initialValue = null, key1 = profileId, key2 = avatarVersion) {
+        value = if (profileId == null) null else withContext(Dispatchers.IO) { lookup(profileId) }
+    }
+    return file
+}
 private val AvatarPalette = listOf(
     Color(0xFF3949AB),
     Color(0xFF00796B),
@@ -66,7 +83,9 @@ fun ProfileAvatar(
         when {
             avatarFile != null -> ImageRequest.Builder(context)
                 .data(avatarFile)
-                .memoryCacheKey("profile_avatar:$profileId:$avatarVersion:${avatarFile.lastModified()}")
+                // avatarVersion bumps on every atomic overwrite/delete in ProfileAvatarStore, so
+                // skip avatarFile.lastModified() (a blocking stat() syscall during composition).
+                .memoryCacheKey("profile_avatar:$profileId:$avatarVersion:${avatarFile.name}")
                 // Already persisted in app-private storage; avoid duplicating in Coil's shared disk cache.
                 .diskCachePolicy(CachePolicy.DISABLED)
                 .build()
@@ -109,7 +128,7 @@ fun ProfileAvatar(
 }
 
 internal fun initialsFor(name: String?): String? {
-    val parts = name?.trim()?.split(Regex("\\s+"))?.filter { it.isNotEmpty() }.orEmpty()
+    val parts = name?.trim()?.split(WhitespaceRegex)?.filter { it.isNotEmpty() }.orEmpty()
     if (parts.isEmpty()) return null
     val first = parts.first().firstOrNull { it.isLetterOrDigit() } ?: return null
     val second = parts.getOrNull(1)?.firstOrNull { it.isLetterOrDigit() }

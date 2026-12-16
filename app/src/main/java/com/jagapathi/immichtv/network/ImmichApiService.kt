@@ -43,16 +43,8 @@ class ImmichApiService(
     val baseUrl: String? get() = config.baseUrl
     val accessToken: String? get() = config.accessToken
 
-    private fun getFullUrl(baseUrl: String, endpoint: String): String {
-        val normalizedBase = baseUrl.trim().trimEnd('/')
-        // If the URL already contains /api at the end, don't add it again
-        val urlWithApi = if (normalizedBase.endsWith("/api")) {
-            normalizedBase
-        } else {
-            "$normalizedBase/api"
-        }
-        return "$urlWithApi/${endpoint.trimStart('/')}"
-    }
+    private fun getFullUrl(baseUrl: String, endpoint: String): String =
+        "${apiBaseUrl(baseUrl)}/${endpoint.trimStart('/')}"
 
     private fun requireBaseUrl(override: String?): String {
         return override ?: config.baseUrl ?: throw IllegalStateException("Server URL not configured")
@@ -299,6 +291,12 @@ class ImmichApiService(
         const val MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024
         private const val MAX_PEOPLE_PAGES = 100
         private val AuthOriginKey = AttributeKey<String>("ImmichAuthOrigin")
+
+        /** Normalizes a configured server URL once to its `/api` base without a trailing slash. */
+        internal fun apiBaseUrl(serverUrl: String): String {
+            val normalizedBase = serverUrl.trim().trimEnd('/')
+            return if (normalizedBase.endsWith("/api")) normalizedBase else "$normalizedBase/api"
+        }
 
         private fun Url.hasSameOrigin(other: Url): Boolean =
             protocol.name.equals(other.protocol.name, ignoreCase = true) &&

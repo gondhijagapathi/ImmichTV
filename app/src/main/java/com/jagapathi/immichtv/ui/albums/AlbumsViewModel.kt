@@ -9,6 +9,7 @@ import com.jagapathi.immichtv.network.ImmichApiService.ThumbnailSize
 import com.jagapathi.immichtv.network.toUserMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 sealed interface AlbumsUiState {
@@ -53,10 +55,15 @@ class AlbumsViewModel @Inject constructor(
 
     private suspend fun loadAlbums(userId: String): AlbumsUiState = try {
         val serverUrl = apiService.baseUrl ?: throw IllegalStateException("Server URL not configured")
-        val albums = apiService.getAllAlbums().map { album ->
-            album.toAlbumUi(userId) { apiService.getAssetThumbnailUrl(it, ThumbnailSize.Thumbnail, serverUrl) }
+        val raw = apiService.getAllAlbums()
+        val groups = withContext(Dispatchers.Default) {
+            val apiBase = ImmichApiService.apiBaseUrl(serverUrl)
+            val albums = raw.map { album ->
+                album.toAlbumUi(userId) { "$apiBase/assets/$it/thumbnail?size=${ThumbnailSize.Thumbnail.value}" }
+            }
+            groupByYear(albums)
         }
-        AlbumsUiState.Ready(groupByYear(albums))
+        AlbumsUiState.Ready(groups)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

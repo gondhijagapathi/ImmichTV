@@ -29,6 +29,11 @@ class PreferenceRepository(
     /** The stored settings, or null until they have been read from disk. */
     val settings: StateFlow<AppSettings?> = _settings.asStateFlow()
 
+    private val _isLoaded = MutableStateFlow(false)
+
+    /** True once the initial settings have been read from disk (or written). */
+    val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
+
     private val _profiles = MutableStateFlow<List<UserProfile>>(emptyList())
     val profiles: StateFlow<List<UserProfile>> = _profiles.asStateFlow()
 
@@ -186,6 +191,7 @@ class PreferenceRepository(
         synchronized(stateLock) {
             if (onlyIfUninitialized && _settings.value != null) return
             _settings.value = newSettings
+            _isLoaded.value = true
             _profiles.value = newSettings.profiles
             _activeProfile.value = newSettings.activeProfile
             _theme.value = newSettings.theme

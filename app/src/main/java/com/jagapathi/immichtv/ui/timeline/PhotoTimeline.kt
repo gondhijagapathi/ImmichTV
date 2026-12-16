@@ -14,13 +14,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,10 +45,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,11 +67,18 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
-import coil3.compose.rememberConstraintsSizeResolver
+import coil3.memory.MemoryCache
+import coil3.request.Disposable
 import coil3.request.ImageRequest
-import coil3.size.SizeResolver
+import coil3.request.crossfade
+import coil3.size.Precision
+import coil3.size.Scale
+import coil3.size.Size as CoilSize
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.ui.components.ColumnFocus
@@ -80,6 +92,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlin.math.abs
 import kotlin.time.Duration
 
 /**
@@ -128,6 +141,7 @@ fun PhotoTimeline(
                 key(current.loadId) {
                     TimelineContent(
                         layout = current.layout,
+                        apiBaseUrl = current.apiBaseUrl,
                         viewModel = viewModel,
                         requestInitialFocus = requestInitialFocus,
                         header = header
@@ -142,24 +156,46 @@ fun PhotoTimeline(
 @Composable
 private fun TimelineContent(
     layout: TimelineLayout,
+    apiBaseUrl: String,
     viewModel: TimelineViewModel,
     requestInitialFocus: Boolean,
     header: (@Composable () -> Unit)?
 ) {
-    val listState = rememberLazyListState()
+    // Keep ~2 rows pre-composed ahead (via pausable prefetch during idle frame time) and ~1 row
+    // behind so reversing direction doesn't recompose or tear down tiles.
+    val cacheWindow = remember { LazyLayoutCacheWindow(ahead = CacheWindowAhead, behind = CacheWindowBehind) }
+    val listState = rememberLazyListState(cacheWindow = cacheWindow)
     val scope = rememberCoroutineScope()
     val currentLayout by rememberUpdatedState(layout)
     // List indices are shifted by one when there's a header above the photos.
     val itemOffset = if (header != null) 1 else 0
 
+    val context = LocalPlatformContext.current
+    val imageLoader = remember(context) { SingletonImageLoader.get(context) }
+    val density = LocalDensity.current
+    val initialWindowWidthPx = LocalWindowInfo.current.containerSize.width
+    var containerWidthPx by remember { mutableIntStateOf(initialWindowWidthPx) }
+    val tileSize = remember(containerWidthPx, density) {
+        val available = with(density) {
+            containerWidthPx - TimelineDefaults.HorizontalPadding.roundToPx() -
+                TimelineDefaults.ScrubberWidth.roundToPx() -
+                TimelineDefaults.TileSpacing.roundToPx() * (TimelineDefaults.Columns - 1)
+        }
+        val px = (available / TimelineDefaults.Columns).coerceAtLeast(1)
+        CoilSize(px, px)
+    }
+
     // A tile asks for focus when it's composed with this key, e.g. after closing the viewer.
     var pendingFocusKey by remember { mutableStateOf<String?>(null) }
+    // One shared FocusRequester attached only to the single tile waiting for focus, instead of
+    // allocating a FocusRequester and modifier node for every tile in the grid.
+    val pendingFocusRequester = remember { FocusRequester() }
     // Focuses the grid's last focused photo, through its focusRestorer.
     val gridFocusRequester = remember { FocusRequester() }
     var viewerPosition by remember { mutableStateOf<AssetPosition?>(null) }
     val monthError by viewModel.monthError.collectAsStateWithLifecycle()
 
-    // Made once here rather than in each header: building the formats is slow.
+    // Made once here rather than in each header, scrubber, or viewer: building formats is slow.
     val dateFormats = rememberTimelineDateFormats()
     var today by remember { mutableStateOf(LocalDate.now()) }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { today = LocalDate.now() }
@@ -168,14 +204,22 @@ private fun TimelineContent(
     val openViewer = remember { { position: AssetPosition -> viewerPosition = position } }
     val onTileFocusRequested = remember { { pendingFocusKey = null } }
     val badges = rememberTileBadges()
-    val focusColor = MaterialTheme.colorScheme.onSurface
+    val colorScheme = MaterialTheme.colorScheme
+    val placeholderColor = colorScheme.surfaceVariant
+    val focusColor = colorScheme.onSurface
     val focusBorder = remember(focusColor) { BorderStroke(TileFocusBorderWidth, focusColor) }
     val columnFocus = remember {
         ColumnFocus(isScrolling = { listState.isScrollInProgress }) { currentLayout.gridRows() }
     }
 
-    // Load the months on screen plus one either side, so moving on rarely waits for the network.
+    // Load the months on screen plus one either side, starting immediately on open so the first
+    // screen doesn't sit idle waiting out the scrub debounce.
     LaunchedEffect(listState, itemOffset) {
+        if (currentLayout.months.isNotEmpty()) {
+            val initial = currentLayout.monthAt(listState.firstVisibleItemIndex - itemOffset)
+            viewModel.loadMonths(initial..(initial + 1))
+        }
+        var isFirstVisibleRange = true
         snapshotFlow {
             val visible = listState.layoutInfo.visibleItemsInfo
             if (visible.isEmpty()) {
@@ -186,9 +230,76 @@ private fun TimelineContent(
                 (first - 1)..(last + 1)
             }
         }.distinctUntilChanged().collectLatest { range ->
-            // Skip months that only flash by while scrubbing.
-            delay(MonthLoadDelayMillis)
+            if (range.isEmpty()) return@collectLatest
+            if (isFirstVisibleRange) {
+                isFirstVisibleRange = false
+            } else {
+                // Skip months that only flash by while scrubbing.
+                delay(MonthLoadDelayMillis)
+            }
             viewModel.loadMonths(range)
+        }
+    }
+
+    // Warm Coil's disk and memory caches for a few rows ahead in the scroll direction using the
+    // exact same request size and cache key as AssetTile.
+    LaunchedEffect(listState, itemOffset, apiBaseUrl, tileSize) {
+        val inFlight = HashMap<String, Disposable>()
+        var previousFirst = -1
+        try {
+            snapshotFlow {
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val snapLayout = currentLayout
+                val rowCount = snapLayout.rows.size
+                if (visible.isEmpty() || rowCount == 0) {
+                    null
+                } else {
+                    val first = (visible.first().index - itemOffset).coerceIn(0, rowCount - 1)
+                    val last = (visible.last().index - itemOffset).coerceIn(0, rowCount - 1)
+                    Triple(first, last, snapLayout)
+                }
+            }.distinctUntilChanged().collectLatest { snapshot ->
+                if (snapshot == null) return@collectLatest
+                val (first, last, snapLayout) = snapshot
+                val scrollingUp = previousFirst != -1 && first < previousFirst
+                val jumpedFar = previousFirst != -1 && abs(first - previousFirst) > 12
+                previousFirst = first
+                if (jumpedFar || listState.isScrollInProgress) {
+                    delay(PrefetchDelayMillis)
+                }
+                val startRow = (first - if (scrollingUp) PrefetchAheadRows else PrefetchBehindRows).coerceAtLeast(0)
+                val endRow = (last + if (scrollingUp) PrefetchBehindRows else PrefetchAheadRows)
+                    .coerceAtMost(snapLayout.rows.lastIndex)
+                val desired = HashSet<String>(PrefetchAheadRows * TimelineDefaults.Columns + TimelineDefaults.Columns)
+                val memoryCache = imageLoader.memoryCache
+                for (rowIndex in startRow..endRow) {
+                    if (rowIndex in first..last) continue
+                    if (snapLayout.rowContentType(rowIndex) < 2) continue
+                    if (snapLayout.months[snapLayout.monthAt(rowIndex)].assets == null) continue
+                    val row = snapLayout.rows[rowIndex] as? TileRow ?: continue
+                    val tiles = row.tiles
+                    for (i in 0 until tiles.size) {
+                        val asset = tiles[i].asset ?: continue
+                        val url = thumbnailUrlFor(apiBaseUrl, asset.id, viewModel) ?: continue
+                        if (memoryCache?.get(MemoryCache.Key(url)) == null) desired.add(url)
+                    }
+                }
+                val iter = inFlight.entries.iterator()
+                while (iter.hasNext()) {
+                    val entry = iter.next()
+                    if (entry.key !in desired) {
+                        entry.value.dispose()
+                        iter.remove()
+                    }
+                }
+                for (url in desired) {
+                    if (url in inFlight) continue
+                    inFlight[url] = imageLoader.enqueue(buildThumbnailRequest(context, url, tileSize))
+                }
+            }
+        } finally {
+            for (disposable in inFlight.values) disposable.dispose()
+            inFlight.clear()
         }
     }
 
@@ -225,7 +336,11 @@ private fun TimelineContent(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { if (it.width > 0) containerWidthPx = it.width }
+    ) {
         val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
         CompositionLocalProvider(LocalBringIntoViewSpec provides TvBringIntoViewSpec) {
             // A row of photos at a time: a lazy grid of single photos was too slow to scroll on TVs,
@@ -253,27 +368,33 @@ private fun TimelineContent(
                 }
                 items(
                     count = layout.rows.size,
-                    key = { layout.rows[it].key },
-                    contentType = { layout.rows[it].contentType() }
+                    key = layout::rowKey,
+                    contentType = layout::rowContentType
                 ) { index ->
                     when (val row = layout.rows[index]) {
                         is TimelineItem.MonthHeader -> MonthHeader(row.yearMonth, dateFormats)
                         is TimelineItem.DayHeader -> DayHeader(row.date, today, dateFormats)
                         is TileRow -> TileRow {
-                            for (tile in row.tiles) {
-                                key(tile.key) {
-                                    AssetTile(
-                                        asset = tile.asset,
-                                        thumbnailUrl = tile.asset?.let { viewModel.thumbnailUrl(it.id) },
-                                        position = tile.position,
-                                        requestFocus = pendingFocusKey == tile.key,
-                                        onFocusRequested = onTileFocusRequested,
-                                        onClick = openViewer,
-                                        columnFocus = columnFocus,
-                                        badges = badges,
-                                        focusBorder = focusBorder
-                                    )
-                                }
+                            // Positional slots (no per-tile key()) so LazyColumn recycles all
+                            // AssetTile layout and modifier nodes in place when reusing a row.
+                            val tiles = row.tiles
+                            for (i in 0 until tiles.size) {
+                                val tile = tiles[i]
+                                AssetTile(
+                                    asset = tile.asset,
+                                    thumbnailUrl = tile.asset?.let { thumbnailUrlFor(apiBaseUrl, it.id, viewModel) },
+                                    position = tile.position,
+                                    tileSize = tileSize,
+                                    context = context,
+                                    imageLoader = imageLoader,
+                                    placeholderColor = placeholderColor,
+                                    pendingFocusRequester = if (pendingFocusKey == tile.key) pendingFocusRequester else null,
+                                    onFocusRequested = onTileFocusRequested,
+                                    onClick = openViewer,
+                                    columnFocus = columnFocus,
+                                    badges = badges,
+                                    focusBorder = focusBorder
+                                )
                             }
                         }
                     }
@@ -284,6 +405,7 @@ private fun TimelineContent(
         if (layout.months.size > 1) {
             GridScrubber(
                 layout = layout,
+                formats = dateFormats,
                 listState = listState,
                 itemOffset = itemOffset,
                 onMonthPreview = { month ->
@@ -346,6 +468,7 @@ private fun TimelineContent(
         AssetViewer(
             layout = layout,
             startPosition = start,
+            formats = dateFormats,
             thumbnailUrl = viewModel::thumbnailUrl,
             previewUrl = viewModel::previewUrl,
             videoUrl = viewModel::videoUrl,
@@ -363,6 +486,7 @@ private fun TimelineContent(
 @Composable
 private fun GridScrubber(
     layout: TimelineLayout,
+    formats: TimelineDateFormats,
     listState: LazyListState,
     itemOffset: Int,
     onMonthPreview: (month: Int) -> Unit,
@@ -379,6 +503,8 @@ private fun GridScrubber(
     }
     TimelineScrubber(
         months = layout.months,
+        monthTops = layout.monthTops,
+        formats = formats,
         position = remember(position) { { position.value } },
         isScrolling = listState.isScrollInProgress,
         onMonthPreview = onMonthPreview,
@@ -423,18 +549,20 @@ private fun AssetTile(
     asset: TimelineAsset?,
     thumbnailUrl: String?,
     position: AssetPosition,
-    requestFocus: Boolean,
+    tileSize: CoilSize,
+    context: PlatformContext,
+    imageLoader: ImageLoader,
+    placeholderColor: Color,
+    pendingFocusRequester: FocusRequester?,
     onFocusRequested: () -> Unit,
     onClick: (AssetPosition) -> Unit,
     columnFocus: ColumnFocus<AssetPosition>,
     badges: TileBadges,
     focusBorder: BorderStroke
 ) {
-    val focusRequester = remember { FocusRequester() }
-
-    if (requestFocus) {
-        LaunchedEffect(Unit) {
-            focusRequester.requestFocus()
+    if (pendingFocusRequester != null) {
+        LaunchedEffect(pendingFocusRequester, position) {
+            pendingFocusRequester.requestFocus()
             onFocusRequested()
         }
     }
@@ -442,53 +570,68 @@ private fun AssetTile(
     val content = if (asset == null) {
         Modifier
     } else {
-        val description = listOfNotNull(
-            if (!asset.isImage) stringResource(R.string.video) else null,
-            if (asset.isFavorite) stringResource(R.string.favorite) else null
-        ).joinToString()
-        // Loads the thumbnail at the tile's size, as AsyncImage does.
-        val sizeResolver = rememberConstraintsSizeResolver()
-        val thumbnail = rememberThumbnailPainter(asset, thumbnailUrl, sizeResolver)
+        val description = badges.contentDescriptionFor(asset)
+        val thumbnail = rememberThumbnailPainter(asset, thumbnailUrl, tileSize, context, imageLoader)
         Modifier
-            .then(sizeResolver)
             .paint(thumbnail, sizeToIntrinsics = false, contentScale = ContentScale.Crop)
             .assetBadges(asset, badges)
-            .then(if (description.isEmpty()) Modifier else Modifier.semantics { contentDescription = description })
+            .then(if (description == null) Modifier else Modifier.semantics { contentDescription = description })
     }
     Box(
         modifier = Modifier
             .focusIndication(focusedGrowth = TileFocusGrowth, border = focusBorder, shape = TimelineDefaults.TileShape)
-            .aspectRatio(1f)
-            .focusRequester(focusRequester)
+            .then(if (pendingFocusRequester != null) Modifier.focusRequester(pendingFocusRequester) else Modifier)
             .columnFocus(position, columnFocus)
             .clickable(interactionSource = null, indication = null) { onClick(position) }
             .clipDrawing(TimelineDefaults.TileShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(placeholderColor)
             .then(content)
     )
 }
 
 /** [asset]'s thumbnail, over its blurry placeholder until it loads. */
 @Composable
-private fun rememberThumbnailPainter(asset: TimelineAsset, thumbnailUrl: String?, sizeResolver: SizeResolver): Painter {
-    val context = LocalPlatformContext.current
-    val request = remember(thumbnailUrl, sizeResolver) {
-        // An explicit cache key lets the viewer reuse this thumbnail while its preview loads.
-        ImageRequest.Builder(context).data(thumbnailUrl).memoryCacheKey(thumbnailUrl).size(sizeResolver).build()
+private fun rememberThumbnailPainter(
+    asset: TimelineAsset,
+    thumbnailUrl: String?,
+    tileSize: CoilSize,
+    context: PlatformContext,
+    imageLoader: ImageLoader
+): Painter {
+    val request = remember(thumbnailUrl, tileSize, context) {
+        buildThumbnailRequest(context, thumbnailUrl, tileSize)
+    }
+    val cachedInMemory = remember(thumbnailUrl, imageLoader) {
+        thumbnailUrl != null && imageLoader.memoryCache?.get(MemoryCache.Key(thumbnailUrl)) != null
+    }
+    val placeholder = if (cachedInMemory) null else rememberThumbHashPlaceholder(asset.thumbhash)
+    val onSuccess: ((coil3.compose.AsyncImagePainter.State.Success) -> Unit)? = remember(placeholder) {
+        placeholder?.let { { _ -> it.cancel() } }
     }
     return rememberAsyncImagePainter(
         model = request,
-        placeholder = rememberThumbHashPainter(asset.thumbhash),
+        imageLoader = imageLoader,
+        placeholder = placeholder?.painter,
+        onSuccess = onSuccess,
         contentScale = ContentScale.Crop
     )
 }
 
-// The list asks for these often while scrolling, and `row::class` would allocate each time.
-private fun TimelineRow.contentType(): Int = when (this) {
-    is TimelineItem.MonthHeader -> 0
-    is TimelineItem.DayHeader -> 1
-    is TileRow -> 2
-}
+private fun thumbnailUrlFor(apiBaseUrl: String, assetId: String, viewModel: TimelineViewModel): String? =
+    if (apiBaseUrl.isNotEmpty()) "$apiBaseUrl/assets/$assetId/thumbnail?size=thumbnail" else viewModel.thumbnailUrl(assetId)
+
+private fun buildThumbnailRequest(context: PlatformContext, thumbnailUrl: String?, tileSize: CoilSize): ImageRequest =
+    // Explicit fixed size avoids waiting a full layout pass via ConstraintsSizeResolver, an
+    // explicit cache key lets the viewer reuse this thumbnail while its preview loads, and
+    // disabling crossfade avoids redrawing dozens of alpha-blended tiles each frame while scrolling.
+    ImageRequest.Builder(context)
+        .data(thumbnailUrl)
+        .memoryCacheKey(thumbnailUrl)
+        .size(tileSize)
+        .scale(Scale.FILL)
+        .precision(Precision.INEXACT)
+        .crossfade(false)
+        .build()
 
 /**
  * Lays tiles out side by side in [TimelineDefaults.Columns] equal columns, sharing the width out as
@@ -504,10 +647,14 @@ private val TileRowMeasurePolicy = MeasurePolicy { measurables, constraints ->
     val spacing = TimelineDefaults.TileSpacing.roundToPx()
     // Any pixels left over go to the first columns, one each, as in LazyVerticalGrid.
     val available = constraints.maxWidth - spacing * (columns - 1)
-    val placeables = measurables.mapIndexed { column, measurable ->
-        measurable.measure(Constraints.fixedWidth(available / columns + if (column < available % columns) 1 else 0))
+    val baseWidth = (available / columns).coerceAtLeast(0)
+    val extra = available % columns
+    val count = measurables.size
+    val placeables = Array(count) { column ->
+        val width = baseWidth + if (column < extra) 1 else 0
+        measurables[column].measure(Constraints.fixed(width, baseWidth))
     }
-    layout(constraints.maxWidth, placeables.maxOfOrNull { it.height } ?: 0) {
+    layout(constraints.maxWidth, if (count == 0) 0 else baseWidth) {
         var x = 0
         for (placeable in placeables) {
             placeable.place(x, 0)
@@ -518,11 +665,26 @@ private val TileRowMeasurePolicy = MeasurePolicy { measurables, constraints ->
 
 /** e.g. 0:07, 12:34 or 1:02:03. */
 internal fun formatDuration(duration: Duration): String = duration.toComponents { hours, minutes, seconds, _ ->
-    if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds) else "%d:%02d".format(minutes, seconds)
+    buildString(8) {
+        if (hours > 0) {
+            append(hours)
+            append(':')
+            if (minutes < 10) append('0')
+        }
+        append(minutes)
+        append(':')
+        if (seconds < 10) append('0')
+        append(seconds)
+    }
 }
 
 private const val HeaderKey = "header"
 private const val MonthLoadDelayMillis = 150L
+private const val PrefetchDelayMillis = 80L
+private const val PrefetchAheadRows = 4
+private const val PrefetchBehindRows = 1
+private val CacheWindowAhead = 280.dp
+private val CacheWindowBehind = 140.dp
 
 private val TileFocusBorderWidth = 3.dp
 // Grows into the gap around the tile, leaving about 1dp between its outline and the next tile.
