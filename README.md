@@ -72,7 +72,7 @@ and sideload it onto the TV, in either of these ways:
 
   ```sh
   adb connect <tv-ip-address>
-  adb install ImmichTV-1.0.apk
+  adb install ImmichTV-2.0.apk
   ```
 
 To update, install a newer release the same way. You stay logged in (except when upgrading from
