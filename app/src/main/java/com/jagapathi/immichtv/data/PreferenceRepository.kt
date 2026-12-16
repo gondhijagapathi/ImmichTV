@@ -156,13 +156,17 @@ class PreferenceRepository(
         return updated
     }
 
-    suspend fun deleteProfile(profileId: String) {
+    /** Removes [profileId] and returns whether it was the active profile at the time of deletion. */
+    suspend fun deleteProfile(profileId: String): Boolean {
+        var wasActive = false
         updateSettings { settings ->
+            wasActive = settings.activeProfileId == profileId
             settings.copy(
                 profiles = settings.profiles.filterNot { it.id == profileId },
                 activeProfileId = settings.activeProfileId.takeIf { it != profileId }
             )
         }
+        return wasActive
     }
 
     suspend fun clearCredentials() {
@@ -190,11 +194,13 @@ class PreferenceRepository(
     private fun publish(newSettings: AppSettings, onlyIfUninitialized: Boolean = false) {
         synchronized(stateLock) {
             if (onlyIfUninitialized && _settings.value != null) return
-            _settings.value = newSettings
-            _isLoaded.value = true
+            // Publish derived flows before _settings and _isLoaded so lock-free readers gated on
+            // readiness (such as MainActivity startup) never observe stale defaults.
             _profiles.value = newSettings.profiles
             _activeProfile.value = newSettings.activeProfile
             _theme.value = newSettings.theme
+            _settings.value = newSettings
+            _isLoaded.value = true
         }
     }
 

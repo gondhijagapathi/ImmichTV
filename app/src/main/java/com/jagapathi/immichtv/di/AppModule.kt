@@ -96,12 +96,16 @@ object AppModule {
         repository: PreferenceRepository,
         apiService: ImmichApiService,
         avatarStore: ProfileAvatarStore,
-        imageLoader: Provider<ImageLoader>
+        imageLoader: Provider<ImageLoader>,
+        @MediaHttpClient mediaHttpClient: Provider<OkHttpClient>
     ): ProfileSessionManager = ProfileSessionManager(
         repository = repository,
         apiService = apiService,
         avatarStore = avatarStore,
         clearMediaCaches = {
+            // Cancel in-flight media requests first so responses for the previous profile can't
+            // finish and repopulate the caches right after they are cleared.
+            mediaHttpClient.get().dispatcher.cancelAll()
             clearThumbHashCache()
             // Remove cached photos from memory and disk so they don't linger on a shared TV.
             val loader = imageLoader.get()

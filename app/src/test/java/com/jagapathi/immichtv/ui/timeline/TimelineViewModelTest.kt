@@ -9,6 +9,7 @@ import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -196,5 +197,39 @@ class TimelineViewModelTest {
         } as TimelineUiState.Ready
         assertEquals(initial.loadId + 1, reloaded.loadId)
         assertNull(reloaded.layout.months[0].assets)
+    }
+
+    @Test
+    fun `in-flight month load from a previous loadId cannot populate a reloaded timeline or set monthError`() = runBlocking {
+        val firstBucketStarted = CompletableDeferred<Unit>()
+        val releaseFirstBucket = CompletableDeferred<Unit>()
+        var bucketCalls = 0
+        val viewModel = viewModel { request ->
+            when (request.url.encodedPath) {
+                "/api/timeline/buckets" -> respondJson("""[{"timeBucket": "2024-05-01", "count": 1}]""")
+                "/api/timeline/bucket" -> {
+                    bucketCalls++
+                    if (bucketCalls == 1) {
+                        firstBucketStarted.complete(Unit)
+                        releaseFirstBucket.await()
+                    }
+                    respondJson(bucket("a1"))
+                }
+                else -> error("Unexpected ${request.url}")
+            }
+        }
+
+        val initial = viewModel.state.await { it is TimelineUiState.Ready } as TimelineUiState.Ready
+        viewModel.loadMonths(0..0)
+        firstBucketStarted.await()
+
+        viewModel.retry()
+        val reloaded = viewModel.state.await {
+            it is TimelineUiState.Ready && it.loadId != initial.loadId
+        } as TimelineUiState.Ready
+        releaseFirstBucket.complete(Unit)
+
+        assertNull(reloaded.layout.months[0].assets)
+        assertNull(viewModel.monthError.value)
     }
 }

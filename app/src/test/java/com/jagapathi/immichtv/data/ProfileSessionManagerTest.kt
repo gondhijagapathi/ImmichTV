@@ -1,5 +1,6 @@
 package com.jagapathi.immichtv.data
 
+import androidx.datastore.core.DataStore
 import com.jagapathi.immichtv.model.ImmichCredentials
 import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.testing.FakeImmich
@@ -9,6 +10,14 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -180,5 +189,80 @@ class ProfileSessionManagerTest {
         immich.nowMillis += 20_000L
         assertEquals(0, manager.lockoutRemainingSeconds(id))
         assertEquals(PinVerificationResult.Verified, manager.verifyPin(id, "5678"))
+    }
+
+    @Test
+    fun `pruneOrphanedAvatars waits until repository has finished loading`() = runBlocking {
+        val avatarDir = tempFolder.newFolder()
+        val store = ProfileAvatarStore(avatarDir)
+        store.save("keep", byteArrayOf(7, 8, 9))
+        val gate = CompletableDeferred<AppSettings>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val unloadedRepo = PreferenceRepository(
+                object : DataStore<AppSettings> {
+                    override val data: Flow<AppSettings> = flow { emit(gate.await()) }
+                    override suspend fun updateData(transform: suspend (AppSettings) -> AppSettings): AppSettings =
+                        transform(AppSettings())
+                },
+                scope
+            )
+            val immich = FakeImmich(handler = { error("no net") })
+            val manager = ProfileSessionManager(unloadedRepo, immich.apiService, store, {})
+
+            assertFalse(unloadedRepo.isLoaded.value)
+            manager.pruneOrphanedAvatars()
+            assertTrue(store.hasFile("keep"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `refreshProfile does not write avatar back after profile is signed out`() = runBlocking {
+        val downloadStarted = CompletableDeferred<Unit>()
+        val allowDownloadFinish = CompletableDeferred<Unit>()
+        val immich = FakeImmich(handler = { request ->
+            when (request.url.encodedPath) {
+                "/api/users/me" -> respondJson("""{"id":"user-1","name":"User","profileImagePath":"p.jpg"}""")
+                "/api/users/user-1/profile-image" -> {
+                    downloadStarted.complete(Unit)
+                    allowDownloadFinish.await()
+                    respond(byteArrayOf(1, 2, 3), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+                }
+                "/api/auth/logout" -> respondJson("""{"successful":true}""")
+                else -> error("Unexpected ${request.url}")
+            }
+        })
+        val manager = immich.sessionManager(tempFolder.newFolder())
+        val refreshJob = launch { manager.refreshProfile(immich.profile.id) }
+        downloadStarted.await()
+
+        assertFalse(manager.signOutProfile(immich.profile.id))
+        allowDownloadFinish.complete(Unit)
+        refreshJob.join()
+
+        assertNull(manager.avatarFile(immich.profile.id))
+    }
+
+    @Test
+    fun `signOutProfile deletes local profile and clears cache even if revocation is cancelled`() = runBlocking {
+        val revokeStarted = CompletableDeferred<Unit>()
+        val immich = FakeImmich(handler = { request ->
+            if (request.url.encodedPath == "/api/auth/logout") {
+                revokeStarted.complete(Unit)
+                CompletableDeferred<Unit>().await()
+            }
+            error("Unexpected ${request.url}")
+        })
+        val manager = immich.sessionManager(tempFolder.newFolder())
+        val job = launch { manager.signOutProfile(immich.profile.id) }
+        revokeStarted.await()
+        job.cancel()
+        job.join()
+
+        assertTrue(manager.profiles.value.isEmpty())
+        assertNull(manager.activeProfile.value)
+        assertEquals(1, immich.cacheClearCount)
     }
 }

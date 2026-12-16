@@ -25,7 +25,7 @@ internal fun sharingLabel(album: AlbumUi): String? = when {
 @Composable
 internal fun photoDates(album: AlbumUi): String? {
     val locale = LocalConfiguration.current.locales[0]
-    val from = album.oldestPhotoAt?.toLocalDate() ?: return null
+    val from = (album.oldestPhotoAt ?: album.newestPhotoAt)?.toLocalDate() ?: return null
     val to = (album.newestPhotoAt?.toLocalDate() ?: from).coerceAtLeast(from)
     return remember(from, to, locale) {
         val format = DateIntervalFormat.getInstance(DateFormat.YEAR_ABBR_MONTH_DAY, locale)

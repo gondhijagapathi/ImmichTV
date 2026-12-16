@@ -112,7 +112,13 @@ class AuthViewModel @AssistedInject constructor(
 
     private suspend fun loginErrorMessage(error: Exception): String {
         if (error is ClientRequestException && error.response.status == HttpStatusCode.Unauthorized) {
-            val body = runCatching { error.response.bodyAsText() }.getOrNull().orEmpty()
+            val body = try {
+                error.response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ""
+            }
             return if ("disabled" in body.lowercase()) {
                 "Password login is disabled on this server."
             } else {

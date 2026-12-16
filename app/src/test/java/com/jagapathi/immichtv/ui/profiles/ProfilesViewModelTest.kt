@@ -1,6 +1,17 @@
 package com.jagapathi.immichtv.ui.profiles
 
+import com.jagapathi.immichtv.data.AppSettings
 import com.jagapathi.immichtv.data.PinVerificationResult
+import com.jagapathi.immichtv.data.PreferenceRepository
+import com.jagapathi.immichtv.data.ProfileAvatarStore
+import com.jagapathi.immichtv.data.ProfileSessionManager
+import androidx.datastore.core.DataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.IOException
 import com.jagapathi.immichtv.model.ImmichCredentials
 import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.testing.FakeImmich
@@ -153,5 +164,34 @@ class ProfilesViewModelTest {
         vm.onForgotPin(alice)
         assertNull(vm.dialog.value)
         assertEquals(ProfilesEvent.ForgotPin(alice), vm.event.value)
+    }
+
+    @Test
+    fun `storage failure while setting PIN dismisses dialog and clears busy state instead of crashing`() = runBlocking {
+        val (alice, _) = twoProfiles()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val failingRepo = PreferenceRepository(
+                object : DataStore<AppSettings> {
+                    private val state = MutableStateFlow(AppSettings(listOf(alice), alice.id))
+                    override val data: Flow<AppSettings> = state
+                    override suspend fun updateData(transform: suspend (AppSettings) -> AppSettings): AppSettings {
+                        throw IOException("disk full")
+                    }
+                },
+                scope
+            )
+            val immich = FakeImmich(handler = { error("no net") })
+            val manager = ProfileSessionManager(failingRepo, immich.apiService, ProfileAvatarStore(tempFolder.newFolder()), {}, pinIterations = 100)
+            val vm = ProfilesViewModel(manager)
+
+            vm.onSetPinClick(alice)
+            vm.onNewPinConfirmed("1234")
+            vm.isBusy.await { !it }
+            assertNull(vm.dialog.value)
+            assertFalse(vm.isBusy.value)
+        } finally {
+            scope.cancel()
+        }
     }
 }

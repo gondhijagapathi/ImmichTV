@@ -74,4 +74,30 @@ class ThumbHashTest {
         assertTrue(alpha.hasAlpha)
         assertArrayEquals(opaque1.argb, opaque2.argb)
     }
+
+    @Test
+    fun `rejects truncated and zero-dimension hashes`() {
+        assertTrue(runCatching { ThumbHash.decode(byteArrayOf(1, 2, 3, 4)) }.exceptionOrNull() is IllegalArgumentException)
+        // hasAlpha set (bit 7 of byte 2) requires at least 6 bytes.
+        assertTrue(runCatching { ThumbHash.decode(byteArrayOf(0, 0, 0x80.toByte(), 3, 0)) }.exceptionOrNull() is IllegalArgumentException)
+        // Low 3 bits of byte 3 == 0 produces a zero width or height.
+        val zeroDim = ByteArray(25)
+        assertTrue(runCatching { ThumbHash.decode(zeroDim) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun `concurrent decodes produce identical output`() {
+        val raw = Base64.getDecoder().decode("3wcKPZqAh4dweIh4iHiIiIBwCPh4")
+        val expected = ThumbHash.decode(raw).argb
+        val results = arrayOfNulls<IntArray>(8)
+        val threads = Array(8) { i ->
+            Thread {
+                repeat(20) {
+                    results[i] = ThumbHash.decode(raw).argb
+                }
+            }.also { it.start() }
+        }
+        threads.forEach { it.join(5_000) }
+        results.forEach { assertArrayEquals(expected, it) }
+    }
 }

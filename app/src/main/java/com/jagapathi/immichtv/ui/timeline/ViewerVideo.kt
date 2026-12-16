@@ -20,12 +20,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -137,13 +140,25 @@ internal fun VideoControls(
     val playPause = rememberPlayPauseButtonState(player)
     val isEnded = rememberPlaybackState(player) == Player.STATE_ENDED
     val time = rememberProgressStateWithTickInterval(player, tickIntervalMs = 1000)
-    val duration = time.durationMs.takeIf { it != C.TIME_UNSET }?.milliseconds ?: knownDuration
+    val duration = time.durationMs.takeIf { it != C.TIME_UNSET && it >= 0L }?.milliseconds ?: knownDuration
 
     val playFocusRequester = remember { FocusRequester() }
+    val currentHasPrevious by rememberUpdatedState(hasPrevious)
+    val currentHasNext by rememberUpdatedState(hasNext)
+    var previousFocused by remember { mutableStateOf(false) }
+    var nextFocused by remember { mutableStateOf(false) }
     if (requestFocus) {
         LaunchedEffect(Unit) {
-            playFocusRequester.requestFocus()
+            runCatching { playFocusRequester.requestFocus() }
             onFocusRequested()
+        }
+    }
+    // Keep focus inside the controls when stepping onto the first or last item disables the button.
+    LaunchedEffect(hasPrevious, hasNext) {
+        if ((!hasPrevious && previousFocused) || (!hasNext && nextFocused)) {
+            if (!hasPrevious) previousFocused = false
+            if (!hasNext) nextFocused = false
+            runCatching { playFocusRequester.requestFocus() }
         }
     }
 
@@ -156,7 +171,7 @@ internal fun VideoControls(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            TimeLabel(formatDuration(time.currentPositionMs.milliseconds))
+            TimeLabel(formatDuration(time.currentPositionMs.coerceAtLeast(0L).milliseconds))
             ProgressBar(player, durationMs = time.durationMs, modifier = Modifier.weight(1f))
             TimeLabel(duration?.let(::formatDuration).orEmpty())
         }
@@ -166,14 +181,38 @@ internal fun VideoControls(
                 playPause.showPlay -> R.drawable.ic_play_arrow to R.string.play
                 else -> R.drawable.ic_pause to R.string.pause
             }
-            ControlButton(R.drawable.ic_skip_previous, R.string.previous, onClick = onPrevious, enabled = hasPrevious)
+            ControlButton(
+                R.drawable.ic_skip_previous,
+                R.string.previous,
+                onClick = onPrevious,
+                enabled = hasPrevious,
+                modifier = Modifier.onFocusChanged {
+                    if (it.isFocused) {
+                        previousFocused = true
+                    } else if (currentHasPrevious) {
+                        previousFocused = false
+                    }
+                }
+            )
             ControlButton(
                 playIcon,
                 playLabel,
                 onClick = playPause::onClick,
                 modifier = Modifier.focusRequester(playFocusRequester)
             )
-            ControlButton(R.drawable.ic_skip_next, R.string.next, onClick = onNext, enabled = hasNext)
+            ControlButton(
+                R.drawable.ic_skip_next,
+                R.string.next,
+                onClick = onNext,
+                enabled = hasNext,
+                modifier = Modifier.onFocusChanged {
+                    if (it.isFocused) {
+                        nextFocused = true
+                    } else if (currentHasNext) {
+                        nextFocused = false
+                    }
+                }
+            )
         }
     }
 }

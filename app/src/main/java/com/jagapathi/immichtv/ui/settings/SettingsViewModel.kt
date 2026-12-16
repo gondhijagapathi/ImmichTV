@@ -1,5 +1,6 @@
 package com.jagapathi.immichtv.ui.settings
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jagapathi.immichtv.R
@@ -10,6 +11,7 @@ import com.jagapathi.immichtv.data.ProfileSessionManager
 import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.ui.components.PinPromptError
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,17 +62,25 @@ class SettingsViewModel @Inject constructor(
 
     fun setTheme(theme: AppTheme) {
         viewModelScope.launch {
-            repository.setTheme(theme)
+            try {
+                repository.setTheme(theme)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't save theme", e)
+            }
         }
     }
 
     fun onSetPinClick() {
+        if (_isBusy.value) return
         val profile = activeProfile.value ?: return
         _pinStatusRes.value = null
         _pinDialog.value = SettingsPinDialog.SetNew(profile, isChange = false)
     }
 
     fun onChangePinClick() {
+        if (_isBusy.value) return
         val profile = activeProfile.value ?: return
         _pinStatusRes.value = null
         if (profile.hasPin) {
@@ -81,6 +91,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun onRemovePinClick() {
+        if (_isBusy.value) return
         val profile = activeProfile.value ?: return
         if (!profile.hasPin) return
         _pinStatusRes.value = null
@@ -109,6 +120,11 @@ class SettingsViewModel @Inject constructor(
                         _pinDialog.value = current.copy(error = PinPromptError(result, errorCounter))
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "PIN action failed", e)
+                _pinDialog.value = null
             } finally {
                 _isBusy.value = false
             }
@@ -123,6 +139,11 @@ class SettingsViewModel @Inject constructor(
                 sessionManager.setPin(current.profile.id, pin)
                 _pinDialog.value = null
                 _pinStatusRes.value = if (current.isChange) R.string.pin_updated else R.string.pin_saved
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't save PIN", e)
+                _pinDialog.value = null
             } finally {
                 _isBusy.value = false
             }
@@ -153,5 +174,9 @@ class SettingsViewModel @Inject constructor(
             null
         }
         _pinDialog.value = SettingsPinDialog.VerifyCurrent(profile, action, initialError)
+    }
+
+    private companion object {
+        const val TAG = "SettingsViewModel"
     }
 }

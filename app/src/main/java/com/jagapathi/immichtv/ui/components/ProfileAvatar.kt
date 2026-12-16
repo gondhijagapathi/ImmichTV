@@ -5,9 +5,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,21 +30,34 @@ import com.jagapathi.immichtv.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.absoluteValue
 
 private val WhitespaceRegex = Regex("\\s+")
 
-/** Resolves a cached profile avatar file on [Dispatchers.IO] so composition never blocks on `stat()`. */
+/** Result of resolving a cached avatar file on [Dispatchers.IO]. */
+@Immutable
+data class AvatarFileState(val file: File? = null, val isResolved: Boolean = false)
+
+/**
+ * Resolves a cached profile avatar file on [Dispatchers.IO] so composition never blocks on `stat()`.
+ * Resets immediately when [profileId] changes so a previous profile's file is never shown for the
+ * next one, while keeping the current file while refreshing a new [avatarVersion] of the same profile.
+ */
 @Composable
 fun rememberAvatarFile(
     profileId: String?,
     avatarVersion: Long,
     lookup: (String) -> File?
-): File? {
-    val file by produceState<File?>(initialValue = null, key1 = profileId, key2 = avatarVersion) {
-        value = if (profileId == null) null else withContext(Dispatchers.IO) { lookup(profileId) }
+): AvatarFileState {
+    var state by remember(profileId) { mutableStateOf(AvatarFileState(isResolved = profileId == null)) }
+    LaunchedEffect(profileId, avatarVersion) {
+        if (profileId == null) {
+            state = AvatarFileState(file = null, isResolved = true)
+            return@LaunchedEffect
+        }
+        val resolved = withContext(Dispatchers.IO) { lookup(profileId) }
+        state = AvatarFileState(file = resolved, isResolved = true)
     }
-    return file
+    return state
 }
 private val AvatarPalette = listOf(
     Color(0xFF3949AB),
@@ -76,7 +92,7 @@ fun ProfileAvatar(
     val initials = remember(name) { initialsFor(name) }
     val backgroundColor = remember(profileId, name) {
         val key = profileId ?: name
-        if (key.isNullOrBlank()) null else AvatarPalette[key.hashCode().absoluteValue % AvatarPalette.size]
+        if (key.isNullOrBlank()) null else AvatarPalette[avatarColorIndex(key)]
     }
 
     val imageModel = remember(context, avatarFile, avatarVersion, fallbackUrl, profileId) {
@@ -126,6 +142,8 @@ fun ProfileAvatar(
         }
     }
 }
+
+internal fun avatarColorIndex(key: String): Int = (key.hashCode() and Int.MAX_VALUE) % AvatarPalette.size
 
 internal fun initialsFor(name: String?): String? {
     val parts = name?.trim()?.split(WhitespaceRegex)?.filter { it.isNotEmpty() }.orEmpty()

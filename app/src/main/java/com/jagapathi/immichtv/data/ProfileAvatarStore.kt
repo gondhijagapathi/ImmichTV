@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
@@ -17,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class ProfileAvatarStore(private val directory: File) {
 
+    private val fileMutex = Mutex()
     private val fileNames = ConcurrentHashMap<String, String>()
     private val _versions = MutableStateFlow<Map<String, Long>>(emptyMap())
 
@@ -32,33 +35,42 @@ class ProfileAvatarStore(private val directory: File) {
             delete(profileId)
             return
         }
-        withContext(Dispatchers.IO) {
-            if (!directory.exists()) directory.mkdirs()
-            val target = fileFor(profileId)
-            val temp = File(directory, "${target.name}.tmp")
-            temp.writeBytes(bytes)
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
+        fileMutex.withLock {
+            withContext(Dispatchers.IO) {
+                if (!directory.exists()) directory.mkdirs()
+                val target = fileFor(profileId)
+                val temp = File.createTempFile("${target.name}.", ".tmp", directory)
+                try {
+                    temp.writeBytes(bytes)
+                    if (!temp.renameTo(target)) {
+                        temp.copyTo(target, overwrite = true)
+                    }
+                } finally {
+                    if (temp.exists()) temp.delete()
+                }
             }
+            bumpVersion(profileId)
         }
-        bumpVersion(profileId)
     }
 
     suspend fun delete(profileId: String) {
-        val removed = withContext(Dispatchers.IO) {
-            val file = fileFor(profileId)
-            file.exists() && file.delete()
+        fileMutex.withLock {
+            val removed = withContext(Dispatchers.IO) {
+                val file = fileFor(profileId)
+                file.exists() && file.delete()
+            }
+            if (removed) bumpVersion(profileId)
         }
-        if (removed) bumpVersion(profileId)
     }
 
     /** Removes cached avatars whose profiles no longer exist (e.g. after a Keystore reset). */
     suspend fun pruneExcept(profileIds: Set<String>) {
         val keep = profileIds.mapTo(HashSet(profileIds.size)) { fileNameFor(it) }
-        withContext(Dispatchers.IO) {
-            directory.listFiles()?.forEach { file ->
-                if (file.isFile && file.name !in keep) file.delete()
+        fileMutex.withLock {
+            withContext(Dispatchers.IO) {
+                directory.listFiles()?.forEach { file ->
+                    if (file.isFile && file.name !in keep) file.delete()
+                }
             }
         }
     }

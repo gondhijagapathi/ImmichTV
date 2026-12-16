@@ -271,9 +271,13 @@ private fun TimelineContent(
                 val endRow = (last + if (scrollingUp) PrefetchBehindRows else PrefetchAheadRows)
                     .coerceAtMost(snapLayout.rows.lastIndex)
                 val desired = HashSet<String>(PrefetchAheadRows * TimelineDefaults.Columns + TimelineDefaults.Columns)
+                // Keep already-in-flight prefetches for rows that just scrolled into view; cancelling
+                // them would abort the shared DeDupeConcurrentRequestStrategy network call.
+                var keepInFlight: HashSet<String>? = null
                 val memoryCache = imageLoader.memoryCache
                 for (rowIndex in startRow..endRow) {
-                    if (rowIndex in first..last) continue
+                    val isVisible = rowIndex in first..last
+                    if (isVisible && inFlight.isEmpty()) continue
                     if (snapLayout.rowContentType(rowIndex) < 2) continue
                     if (snapLayout.months[snapLayout.monthAt(rowIndex)].assets == null) continue
                     val row = snapLayout.rows[rowIndex] as? TileRow ?: continue
@@ -281,13 +285,20 @@ private fun TimelineContent(
                     for (i in 0 until tiles.size) {
                         val asset = tiles[i].asset ?: continue
                         val url = thumbnailUrlFor(apiBaseUrl, asset.id, viewModel) ?: continue
-                        if (memoryCache?.get(MemoryCache.Key(url)) == null) desired.add(url)
+                        if (memoryCache?.get(MemoryCache.Key(url)) != null) continue
+                        if (isVisible) {
+                            if (url in inFlight) {
+                                (keepInFlight ?: HashSet<String>().also { keepInFlight = it }).add(url)
+                            }
+                        } else {
+                            desired.add(url)
+                        }
                     }
                 }
                 val iter = inFlight.entries.iterator()
                 while (iter.hasNext()) {
                     val entry = iter.next()
-                    if (entry.key !in desired) {
+                    if (entry.value.isDisposed || (entry.key !in desired && keepInFlight?.contains(entry.key) != true)) {
                         entry.value.dispose()
                         iter.remove()
                     }
@@ -310,10 +321,15 @@ private fun TimelineContent(
             if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
                 listState.scrollToItem(index)
             }
-            // Re-check after scrolling in case a month finished loading and changed layout size.
+            // Re-check after scrolling in case a month finished loading and shifted row indices.
             val settled = currentLayout.coerce(target)
-            if (currentLayout.rowIndexOf(settled) != null) {
-                pendingFocusKey = currentLayout.tileKey(settled)
+            val settledIndex = itemOffset + (currentLayout.rowIndexOf(settled) ?: return@launch)
+            if (settledIndex != index || listState.layoutInfo.visibleItemsInfo.none { it.index == settledIndex }) {
+                listState.scrollToItem(settledIndex)
+            }
+            val finalTarget = currentLayout.coerce(settled)
+            if (currentLayout.rowIndexOf(finalTarget) != null) {
+                pendingFocusKey = currentLayout.tileKey(finalTarget)
             }
         }
     }
@@ -322,7 +338,10 @@ private fun TimelineContent(
         LaunchedEffect(Unit) {
             // Unless the grid was restored to somewhere further down.
             if (listState.firstVisibleItemIndex == 0 && currentLayout.assetCount > 0) {
-                pendingFocusKey = currentLayout.tileKey(AssetPosition(0, 0))
+                val first = currentLayout.coerce(AssetPosition(0, 0))
+                if (currentLayout.rowIndexOf(first) != null) {
+                    pendingFocusKey = currentLayout.tileKey(first)
+                }
             }
         }
     }
@@ -332,7 +351,16 @@ private fun TimelineContent(
     BackHandler(enabled = isScrolledDown && viewerPosition == null) {
         scope.launch {
             listState.scrollToItem(0)
-            if (currentLayout.assetCount > 0) pendingFocusKey = currentLayout.tileKey(AssetPosition(0, 0))
+            if (currentLayout.assetCount > 0) {
+                val first = currentLayout.coerce(AssetPosition(0, 0))
+                val firstRow = currentLayout.rowIndexOf(first)
+                if (firstRow != null) {
+                    if (listState.layoutInfo.visibleItemsInfo.none { it.index == itemOffset + firstRow }) {
+                        listState.scrollToItem(itemOffset + firstRow)
+                    }
+                    pendingFocusKey = currentLayout.tileKey(first)
+                }
+            }
         }
     }
 
@@ -412,13 +440,14 @@ private fun TimelineContent(
                     scope.launch { listState.scrollToItem(itemOffset + currentLayout.monthHeaderIndex(month)) }
                 },
                 onMonthSelected = { month -> focusTile(AssetPosition(month, 0)) },
-                onReturn = { gridFocusRequester.requestFocus() },
+                onReturn = { runCatching { gridFocusRequester.requestFocus() } },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
             )
         }
 
+        val currentMonthError by rememberUpdatedState(monthError)
         AnimatedVisibility(
             visible = monthError != null,
             enter = fadeIn(),
@@ -429,7 +458,11 @@ private fun TimelineContent(
         ) {
             var retryFocused by remember { mutableStateOf(false) }
             DisposableEffect(Unit) {
-                onDispose { if (retryFocused) gridFocusRequester.requestFocus() }
+                onDispose {
+                    if (retryFocused && currentMonthError == null) {
+                        runCatching { gridFocusRequester.requestFocus() }
+                    }
+                }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -447,7 +480,7 @@ private fun TimelineContent(
                 Button(
                     onClick = {
                         viewModel.retryFailedMonths()
-                        gridFocusRequester.requestFocus()
+                        runCatching { gridFocusRequester.requestFocus() }
                     },
                     colors = ButtonDefaults.colors(
                         containerColor = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.15f),
@@ -562,8 +595,9 @@ private fun AssetTile(
 ) {
     if (pendingFocusRequester != null) {
         LaunchedEffect(pendingFocusRequester, position) {
-            pendingFocusRequester.requestFocus()
-            onFocusRequested()
+            if (runCatching { pendingFocusRequester.requestFocus() }.getOrDefault(false)) {
+                onFocusRequested()
+            }
         }
     }
 

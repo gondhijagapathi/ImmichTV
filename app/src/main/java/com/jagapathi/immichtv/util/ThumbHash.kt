@@ -1,5 +1,6 @@
 package com.jagapathi.immichtv.util
 
+import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -26,26 +27,28 @@ object ThumbHash {
     private val scratch = ThreadLocal.withInitial(::Scratch)
 
     // w and h are in 1..32 and nx/ny are in 3..7, so at most ~16 distinct cosine tables ever exist.
-    private val cosTables = arrayOfNulls<FloatArray>(33 * 8)
-    private val cos2Tables = arrayOfNulls<FloatArray>(33 * 8)
+    // AtomicReferenceArray ensures newly filled FloatArrays are safely published across ARM threads.
+    private val cosTables = AtomicReferenceArray<FloatArray>(33 * 8)
+    private val cos2Tables = AtomicReferenceArray<FloatArray>(33 * 8)
 
     private fun cosTable(size: Int, count: Int): FloatArray {
         val key = size * 8 + count
-        cosTables[key]?.let { return it }
+        cosTables.get(key)?.let { return it }
         return FloatArray(size * count) { i ->
             cos(PI / size * (i / count + 0.5f) * (i % count)).toFloat()
-        }.also { cosTables[key] = it }
+        }.also { cosTables.compareAndSet(key, null, it) }
     }
 
     private fun cos2Table(size: Int, count: Int): FloatArray {
         val key = size * 8 + count
-        cos2Tables[key]?.let { return it }
+        cos2Tables.get(key)?.let { return it }
         val base = cosTable(size, count)
-        return FloatArray(base.size) { i -> base[i] * 2f }.also { cos2Tables[key] = it }
+        return FloatArray(base.size) { i -> base[i] * 2f }.also { cos2Tables.compareAndSet(key, null, it) }
     }
 
     /** Decodes a hash into an image at most 32px on its longer side. */
     fun decode(hash: ByteArray): ThumbHashImage {
+        require(hash.size >= 5) { "ThumbHash is too short" }
         val header24 = (hash[0].toInt() and 255) or
             ((hash[1].toInt() and 255) shl 8) or
             ((hash[2].toInt() and 255) shl 16)
@@ -55,9 +58,11 @@ object ThumbHash {
         val qDc = ((header24 shr 12) and 63) / 31.5f - 1f
         val lScale = ((header24 shr 18) and 31) / 31f
         val hasAlpha = (header24 shr 23) != 0
+        require(!hasAlpha || hash.size >= 6) { "ThumbHash is too short" }
         val pScale = ((header16 shr 3) and 63) / 63f
         val qScale = ((header16 shr 9) and 63) / 63f
         val isLandscape = (header16 shr 15) != 0
+        require((header16 and 7) > 0) { "ThumbHash has invalid dimensions" }
         val lx = max(3, if (isLandscape) (if (hasAlpha) 5 else 7) else header16 and 7)
         val ly = max(3, if (isLandscape) header16 and 7 else if (hasAlpha) 5 else 7)
         val aDc = if (hasAlpha) (hash[5].toInt() and 15) / 15f else 1f

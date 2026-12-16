@@ -118,22 +118,29 @@ class ImmichApiService(
         accessToken: String,
         maxBytes: Int = MAX_PROFILE_IMAGE_BYTES
     ): ByteArray? {
+        if (maxBytes <= 0) return null
         val target = runCatching { Url(profileImageUrl) }.getOrNull() ?: return null
         val origin = runCatching { Url(serverUrl.trim()) }.getOrNull() ?: return null
         if (!target.hasSameOrigin(origin)) return null
+        val limit = maxBytes.toLong() + 1L
         return withContext(Dispatchers.IO) {
-            val response = client.get(profileImageUrl) {
+            client.prepareGet(profileImageUrl) {
                 bearerAuth(accessToken)
+            }.execute { response ->
+                val declaredLength = response.contentLength()
+                if (declaredLength != null && declaredLength > maxBytes) return@execute null
+                val bytes = response.bodyAsChannel().readBuffer(limit).readByteArray()
+                bytes.takeIf { it.size <= maxBytes }
             }
-            val declaredLength = response.contentLength()
-            if (declaredLength != null && declaredLength > maxBytes) return@withContext null
-            val bytes = response.bodyAsChannel().readBuffer((maxBytes + 1).toLong()).readByteArray()
-            bytes.takeIf { it.size <= maxBytes }
         }
     }
 
-    suspend fun getAlbums(shared: Boolean? = null): List<ImmichAlbumDto> {
-        val creds = requireCredentials()
+    suspend fun getAlbums(
+        shared: Boolean? = null,
+        serverUrl: String? = null,
+        accessToken: String? = null
+    ): List<ImmichAlbumDto> {
+        val creds = requireCredentials(serverUrl, accessToken)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "albums")) {
                 bearerAuth(creds.accessToken)
@@ -147,10 +154,13 @@ class ImmichApiService(
      * both by default and ignores `shared`. Older servers list only the user's own albums unless
      * asked for shared ones, so both lists are fetched and merged.
      */
-    suspend fun getAllAlbums(): List<ImmichAlbumDto> = coroutineScope {
-        val owned = async { getAlbums() }
-        val shared = async { getAlbums(shared = true) }
-        (owned.await() + shared.await()).distinctBy { it.id }
+    suspend fun getAllAlbums(): List<ImmichAlbumDto> {
+        val creds = requireCredentials()
+        return coroutineScope {
+            val owned = async { getAlbums(serverUrl = creds.serverUrl, accessToken = creds.accessToken) }
+            val shared = async { getAlbums(shared = true, serverUrl = creds.serverUrl, accessToken = creds.accessToken) }
+            (owned.await() + shared.await()).distinctBy { it.id }
+        }
     }
 
     suspend fun getAlbum(id: String): ImmichAlbumDto {
@@ -164,8 +174,13 @@ class ImmichApiService(
         }
     }
 
-    suspend fun getPeople(page: Int = 1, size: Int = PEOPLE_PAGE_SIZE): ImmichPeopleDto {
-        val creds = requireCredentials()
+    suspend fun getPeople(
+        page: Int = 1,
+        size: Int = PEOPLE_PAGE_SIZE,
+        serverUrl: String? = null,
+        accessToken: String? = null
+    ): ImmichPeopleDto {
+        val creds = requireCredentials(serverUrl, accessToken)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "people")) {
                 bearerAuth(creds.accessToken)
@@ -177,11 +192,12 @@ class ImmichApiService(
 
     /** Fetches every page of visible people. */
     suspend fun getAllPeople(): List<ImmichPersonResponseDto> {
+        val creds = requireCredentials()
         val people = mutableListOf<ImmichPersonResponseDto>()
         val seenIds = mutableSetOf<String>()
         var page = 1
         while (page <= MAX_PEOPLE_PAGES) {
-            val response = getPeople(page)
+            val response = getPeople(page, serverUrl = creds.serverUrl, accessToken = creds.accessToken)
             var added = false
             for (person in response.people) {
                 if (seenIds.add(person.id)) {

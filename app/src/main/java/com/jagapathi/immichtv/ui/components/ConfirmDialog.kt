@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -19,8 +21,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Button
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Surface
@@ -40,13 +44,17 @@ fun ConfirmDialog(
     confirmLabel: String,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
-    cancelLabel: String = stringResource(R.string.cancel)
+    cancelLabel: String = stringResource(R.string.cancel),
+    isBusy: Boolean = false
 ) {
     val cancelFocusRequester = remember { FocusRequester() }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        properties = DialogProperties(dismissOnBackPress = !isBusy, dismissOnClickOutside = !isBusy)
+    ) {
         LaunchedEffect(Unit) {
-            cancelFocusRequester.requestFocus()
+            runCatching { cancelFocusRequester.requestFocus() }
         }
 
         Surface(
@@ -80,13 +88,22 @@ fun ConfirmDialog(
                 ) {
                     OutlinedButton(
                         onClick = onDismiss,
+                        enabled = !isBusy,
                         modifier = Modifier.focusRequester(cancelFocusRequester)
                     ) {
                         Text(cancelLabel)
                     }
                     Spacer(modifier = Modifier.width(16.dp))
-                    Button(onClick = onConfirm) {
-                        Text(confirmLabel)
+                    Button(onClick = onConfirm, enabled = !isBusy) {
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = LocalContentColor.current,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Text(confirmLabel)
+                        }
                     }
                 }
             }

@@ -16,7 +16,7 @@ data class TimelineMonth(
     val assets: List<TimelineAsset>? = null
 ) {
     /** How many tiles the month takes: the real number once loaded, the server's count until then. */
-    val size: Int get() = assets?.size ?: count
+    val size: Int get() = assets?.size ?: count.coerceAtLeast(0)
 }
 
 /** The [index]-th asset of the [month]-th month. */

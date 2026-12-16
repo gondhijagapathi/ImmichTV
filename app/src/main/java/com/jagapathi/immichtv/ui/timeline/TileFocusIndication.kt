@@ -85,9 +85,14 @@ private class FocusGrowthNode(var focusedGrowth: Dp) :
             return
         }
         val useLayer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        if (useLayer && (isFocused || growth > 0f)) isLayerActive = true
+        if (useLayer) isLayerActive = isFocused || growth > 0f
         // The z-index (and on API 29+, whether the layer is active) changes.
         invalidatePlacement()
+        if (growth == target) {
+            animation = null
+            if (!useLayer) invalidateDraw()
+            return
+        }
         animation = coroutineScope.launch {
             animate(growth, target, animationSpec = if (isFocused) FocusSpec else UnfocusSpec) { value, _ ->
                 growth = value
@@ -106,22 +111,21 @@ private class FocusGrowthNode(var focusedGrowth: Dp) :
 
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
         val placeable = measurable.measure(constraints)
-        val z = if (isFocused) 1f else 0f
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && (isFocused || isLayerActive)) {
-            val extent = maxOf(placeable.width, placeable.height)
-            if (extent > 0) {
-                val maxScaleDelta = 2f * focusedGrowth.toPx() / extent
-                return layout(placeable.width, placeable.height) {
-                    placeable.placeWithLayer(0, 0, zIndex = z) {
-                        val factor = 1f + growthState.floatValue * maxScaleDelta
-                        scaleX = factor
-                        scaleY = factor
-                    }
-                }
-            }
-        }
+        val extent = maxOf(placeable.width, placeable.height)
+        val maxScaleDelta = if (extent > 0) 2f * focusedGrowth.toPx() / extent else 0f
+        // Read isFocused and isLayerActive inside the placement block so invalidatePlacement()
+        // updates zIndex and toggles placeWithLayer without re-measuring the tile.
         return layout(placeable.width, placeable.height) {
-            placeable.place(0, 0, zIndex = z)
+            val z = if (isFocused) 1f else 0f
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && (isFocused || isLayerActive) && maxScaleDelta > 0f) {
+                placeable.placeWithLayer(0, 0, zIndex = z) {
+                    val factor = 1f + growthState.floatValue * maxScaleDelta
+                    scaleX = factor
+                    scaleY = factor
+                }
+            } else {
+                placeable.place(0, 0, zIndex = z)
+            }
         }
     }
 
@@ -136,6 +140,15 @@ private class FocusGrowthNode(var focusedGrowth: Dp) :
             return
         }
         scale(1f + growth * 2 * focusedGrowth.toPx() / extent) { this@draw.drawContent() }
+    }
+
+    override fun onDetach() {
+        animation?.cancel()
+        animation = null
+        val settled = if (isFocused) 1f else 0f
+        growth = settled
+        growthState.floatValue = settled
+        isLayerActive = isFocused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     }
 
     // Lazy grids reuse cells for other items.

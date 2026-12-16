@@ -311,4 +311,14 @@ class TimelineLayoutTest {
         assertEquals(AssetPosition(0, 992), layout.gridRows().above(lastInFirstMonth, 5))
         assertEquals(AssetPosition(1, 5), layout.gridRows().below(lastInFirstMonth, 5))
     }
+
+    @Test
+    fun `clamps negative unloaded counts consistently`() {
+        val negative = TimelineMonth(bucket = "2024-06-01", yearMonth = YearMonth.of(2024, 6), count = -5)
+        assertEquals(0, negative.size)
+        val layout = TimelineLayout(listOf(negative, may), columns = 7)
+        assertEquals(may.size, layout.assetCount)
+        assertEquals(AssetPosition(1, 0), layout.coerce(AssetPosition(0, 0)))
+        assertEquals(0f, layout.monthTops[1], 0f)
+    }
 }
