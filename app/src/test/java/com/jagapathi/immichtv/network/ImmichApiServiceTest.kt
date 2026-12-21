@@ -363,6 +363,7 @@ class ImmichApiServiceTest {
         val request = captured!!
         assertEquals("http://immich.local/api/auth/login", request.url.toString())
         assertEquals(HttpMethod.Post, request.method)
+        assertEquals(ContentType.Application.Json, request.body.contentType)
         assertEquals("BRAVIA 4K", request.headers["devicemodel"])
         assertEquals("Android TV", request.headers["devicetype"])
         val body = (request.body as TextContent).text
@@ -489,5 +490,47 @@ class ImmichApiServiceTest {
         val people = ImmichApiService(client, dynamicConfig).getAllPeople()
         assertEquals(listOf("p1", "p2"), people.map { it.id })
         assertEquals(listOf("Bearer token-a", "Bearer token-a"), seenTokens)
+    }
+
+    @Test
+    fun `parses Immich v4 nullable fields across login, user, album, and person responses`() = runBlocking {
+        val client = jsonClient { request ->
+            val body = when (request.url.encodedPath) {
+                "/api/auth/login" -> """{"accessToken": "tok-4", "userId": "u1", "userEmail": "a@b.c",
+                    "name": null, "profileImagePath": null, "isAdmin": false, "isOnboarded": true,
+                    "shouldChangePassword": false}"""
+                "/api/users/me" -> """{"id": "u1", "email": "a@b.c", "name": null, "profileImagePath": null,
+                    "profileChangedAt": "2026-12-21T00:00:00.000Z"}"""
+                "/api/albums" -> """[{"id": "a1", "albumName": "Pinned", "albumThumbnailAssetId": null,
+                    "assetCount": 0, "description": null, "shared": false, "hasSharedLink": false,
+                    "isActivityEnabled": true, "isPinned": true, "albumUsers": [
+                        {"role": "owner", "user": {"id": "u1", "email": "a@b.c", "name": null, "profileImagePath": null}}
+                    ]}]"""
+                "/api/people" -> """{"hasNextPage": false, "hidden": 0, "total": 1, "people": [
+                    {"id": "p1", "name": null, "birthDate": null, "isFavorite": false, "isHidden": false,
+                     "thumbnailPath": null, "updatedAt": "2026-12-21T00:00:00.000Z"}]}"""
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+            respond(body, HttpStatusCode.OK, jsonHeaders)
+        }
+        val apiService = ImmichApiService(client, mockConfig)
+
+        val login = apiService.login("http://localhost", "a@b.c", "secret")
+        assertNull(login.name)
+        assertNull(login.profileImagePath)
+
+        val me = apiService.getUserMe()
+        assertNull(me.name)
+        assertNull(me.profileImagePath)
+
+        val album = apiService.getAlbums().single()
+        assertNull(album.description)
+        assertEquals("u1", album.albumOwner?.id)
+        assertNull(album.albumOwner?.name)
+
+        val person = apiService.getAllPeople().single()
+        assertNull(person.name)
+        assertNull(person.thumbnailPath)
+        assertNull(person.birthDate)
     }
 }

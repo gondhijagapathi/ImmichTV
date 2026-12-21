@@ -35,8 +35,8 @@ class PeopleViewModelTest {
     private fun viewModel(handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData) =
         FakeImmich(handler).let { PeopleViewModel(it.apiService, it.repository) }
 
-    private fun person(id: String, name: String, isFavorite: Boolean = false, isHidden: Boolean = false) = """
-        {"id": "$id", "name": "$name", "birthDate": null, "isFavorite": $isFavorite, "isHidden": $isHidden,
+    private fun person(id: String, name: String?, isFavorite: Boolean = false, isHidden: Boolean = false) = """
+        {"id": "$id", "name": ${name?.let { "\"$it\"" } ?: "null"}, "birthDate": null, "isFavorite": $isFavorite, "isHidden": $isHidden,
          "thumbnailPath": "/t/$id.jpeg", "updatedAt": "2024-05-01T10:00:00.000Z"}
     """
 
@@ -45,8 +45,8 @@ class PeopleViewModelTest {
         val viewModel = viewModel {
             respondJson(
                 """{"hasNextPage": false, "people": [
-                    ${person("most-photos", "Asha")}, ${person("unnamed", "")}, ${person("hidden", "Bo", isHidden = true)},
-                    ${person("favorite", "Chen", isFavorite = true)}]}"""
+                    ${person("most-photos", "Asha")}, ${person("unnamed", "")}, ${person("null-name", null)},
+                    ${person("hidden", "Bo", isHidden = true)}, ${person("favorite", "Chen", isFavorite = true)}]}"""
             )
         }
 

@@ -22,7 +22,8 @@ data class ImmichPersonResponseDto(
     val id: String,
     val isFavorite: Boolean = false,
     val isHidden: Boolean = false,
-    val name: String = "",
+    // Nullable in the Immich v4 schema (empty string on older servers).
+    val name: String? = null,
     val thumbnailPath: String? = null,
     @Serializable(with = InstantSerializer::class) val updatedAt: Instant? = null
 )
