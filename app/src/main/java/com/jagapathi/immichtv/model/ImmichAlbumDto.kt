@@ -14,7 +14,7 @@ data class ImmichAlbumDto(
     val albumName: String,
     val albumThumbnailAssetId: String? = null,
     val assetCount: Int = 0,
-    // An empty string until Immich v4, which sends null instead.
+    // An empty string on older servers; nullable in Immich v4+.
     val description: String? = null,
     /** Whether the album is shared with anyone, by or with this user. */
     val shared: Boolean = false,
@@ -26,7 +26,7 @@ data class ImmichAlbumDto(
     val order: String? = null,
     /** The owner, on servers before Immich v3. */
     val owner: ImmichUserDto? = null,
-    /** Immich v3 lists the owner first; older servers list only the people it's shared with. */
+    /** Immich v3+ lists the owner first; older servers list only the people it's shared with. */
     val albumUsers: List<ImmichAlbumUserDto> = emptyList()
 ) {
     val albumOwner: ImmichUserDto? get() = owner ?: albumUsers.firstOrNull()?.user

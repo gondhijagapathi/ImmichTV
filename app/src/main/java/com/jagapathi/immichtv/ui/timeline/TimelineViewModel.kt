@@ -16,6 +16,7 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -69,6 +70,7 @@ class TimelineViewModel @AssistedInject constructor(
 
     private val months = MutableStateFlow<Months>(Months.Loading)
     private val refreshRequests = MutableStateFlow(0)
+    private val monthLoadsLock = Any()
     private val monthLoads = mutableMapOf<Int, Job>()
     private val failedMonths = mutableSetOf<Int>()
     private var nextLoadId = 0
@@ -112,9 +114,11 @@ class TimelineViewModel @AssistedInject constructor(
             // collectLatest cancels an in-flight load when the profile changes or a retry starts.
             combine(repository.activeProfile.map { it?.id }.distinctUntilChanged(), refreshRequests) { id, _ -> id }
                 .collectLatest { profileId ->
-                    monthLoads.values.forEach { it.cancel() }
-                    monthLoads.clear()
-                    failedMonths.clear()
+                    synchronized(monthLoadsLock) {
+                        monthLoads.values.forEach { it.cancel() }
+                        monthLoads.clear()
+                        failedMonths.clear()
+                    }
                     _monthError.value = null
                     months.value = Months.Loading
                     // Without a profile we're mid-logout and about to leave.
@@ -152,19 +156,28 @@ class TimelineViewModel @AssistedInject constructor(
     /** Starts loading the assets of any months in [range] that haven't been loaded yet. */
     fun loadMonths(range: IntRange) {
         val loaded = months.value as? Months.Loaded ?: return
-        for (index in range) {
-            val month = loaded.months.getOrNull(index) ?: continue
-            if (month.assets != null || monthLoads[index]?.isActive == true) continue
-            val job = viewModelScope.launch { loadMonth(loaded.loadId, index, month.bucket) }
-            if (job.isActive) monthLoads[index] = job
+        val toStart = mutableListOf<Job>()
+        synchronized(monthLoadsLock) {
+            for (index in range) {
+                val month = loaded.months.getOrNull(index) ?: continue
+                if (month.assets != null || monthLoads[index]?.isActive == true) continue
+                // Register the job before starting so a fast completion can't race with insertion.
+                val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+                    loadMonth(loaded.loadId, index, month.bucket)
+                }
+                monthLoads[index] = job
+                toStart += job
+            }
         }
+        toStart.forEach { it.start() }
     }
 
     /** Retries any months whose last load failed. */
     fun retryFailedMonths() {
-        val toRetry = failedMonths.toList()
-        if (toRetry.isEmpty()) return
-        failedMonths.clear()
+        val toRetry = synchronized(monthLoadsLock) {
+            if (failedMonths.isEmpty()) return
+            failedMonths.toList().also { failedMonths.clear() }
+        }
         _monthError.value = null
         for (index in toRetry) loadMonths(index..index)
     }
@@ -184,21 +197,37 @@ class TimelineViewModel @AssistedInject constructor(
                 current.copy(months = current.months.toMutableList().also { it[index] = it[index].copy(assets = assets) })
             }
             if (applied) {
-                failedMonths.remove(index)
-                if (failedMonths.isEmpty()) _monthError.value = null
+                val allCleared = synchronized(monthLoadsLock) {
+                    failedMonths.remove(index)
+                    failedMonths.isEmpty()
+                }
+                if (allCleared) _monthError.value = null
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // Clear the in-flight entry before publishing monthError so an immediate retry
+            // triggered by monthError isn't skipped as still active.
+            val shouldReport = synchronized(monthLoadsLock) {
+                if (job != null && monthLoads[index] === job) {
+                    monthLoads.remove(index)
+                }
+                val current = (months.value as? Months.Loaded)?.loadId == loadId
+                if (current) failedMonths.add(index)
+                current
+            }
             // The month stays unloaded so it can be retried via retryFailedMonths() or when scrolled back into view.
             Log.w(TAG, "Failed to load time bucket $bucket", e)
-            if ((months.value as? Months.Loaded)?.loadId == loadId) {
-                failedMonths.add(index)
+            if (shouldReport && (months.value as? Months.Loaded)?.loadId == loadId) {
                 _monthError.value = "Couldn't load some photos. ${e.toUserMessage()}"
             }
         } finally {
-            if (job != null && monthLoads[index] === job) {
-                monthLoads.remove(index)
+            if (job != null) {
+                synchronized(monthLoadsLock) {
+                    if (monthLoads[index] === job) {
+                        monthLoads.remove(index)
+                    }
+                }
             }
         }
     }

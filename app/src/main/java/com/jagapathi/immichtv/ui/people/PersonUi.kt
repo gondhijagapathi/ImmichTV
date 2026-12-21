@@ -18,7 +18,7 @@ data class PersonUi(
 
 internal fun ImmichPersonResponseDto.toPersonUi(thumbnailUrl: String) = PersonUi(
     id = id,
-    name = name.trim(),
+    name = name.orEmpty().trim(),
     thumbnailUrl = thumbnailUrl,
     birthDate = birthDate,
     timeline = TimelineQuery(personId = id, visibility = "timeline", withPartners = true)
@@ -29,4 +29,4 @@ internal fun ImmichPersonResponseDto.toPersonUi(thumbnailUrl: String) = PersonUi
  * Otherwise the server's order is kept, which puts the people in the most photos first.
  */
 internal fun List<ImmichPersonResponseDto>.listedPeople(): List<ImmichPersonResponseDto> =
-    filter { it.name.isNotBlank() && !it.isHidden }.sortedByDescending { it.isFavorite }
+    filter { !it.name.isNullOrBlank() && !it.isHidden }.sortedByDescending { it.isFavorite }
