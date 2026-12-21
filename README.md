@@ -54,7 +54,7 @@ CC0 photos from <a href="https://stocksnap.io">StockSnap</a>.</sub>
 ## Requirements
 
 - An Android TV or Google TV device running **Android 9 (API 28) or later**.
-- An **Immich server** the TV can reach. The app targets the Immich v3 API and falls back
+- An **Immich server** the TV can reach. The app targets the Immich v4 API and falls back
   gracefully on older servers where the API differed (video durations, album listing, people
   paging).
 - An **Immich account** with password login enabled on the server.
@@ -72,7 +72,7 @@ and sideload it onto the TV, in either of these ways:
 
   ```sh
   adb connect <tv-ip-address>
-  adb install ImmichTV-2.0.apk
+  adb install ImmichTV-2.1.apk
   ```
 
 To update, install a newer release the same way. You stay logged in (except when upgrading from
