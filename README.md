@@ -88,7 +88,7 @@ and sideload it onto the TV, in either of these ways:
 
   ```sh
   adb connect <tv-ip-address>
-  adb install ImmichTV-2.1.apk
+  adb install ImmichTV-3.0.apk
   ```
 
 To update, install a newer release the same way (or check **Settings → Server & About → Check for
