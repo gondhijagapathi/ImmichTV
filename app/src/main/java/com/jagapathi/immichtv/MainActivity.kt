@@ -103,7 +103,8 @@ class MainActivity : ComponentActivity() {
 
                     NavGraph(
                         navController = navController,
-                        startDestination = startDestination
+                        startDestination = startDestination,
+                        activeProfile = { repository.activeProfile.value }
                     )
                 }
             }

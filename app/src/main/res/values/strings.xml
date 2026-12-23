@@ -22,12 +22,16 @@
     <string name="auth_subtitle">Sign in with your Immich account</string>
     <string name="auth_subtitle_add">Sign in to add another Immich profile</string>
     <string name="auth_subtitle_reset_pin">Sign in to reset the PIN for %1$s</string>
+    <string name="auth_subtitle_reauth">Session expired. Sign in again as %1$s</string>
+    <string name="auth_subtitle_reauth_generic">Your session expired. Sign in again.</string>
     <string name="auth_server_url">Server URL</string>
     <string name="auth_server_url_placeholder">https://your-immich-instance.com</string>
     <string name="auth_email">Email</string>
     <string name="auth_email_placeholder">you@example.com</string>
     <string name="auth_password">Password</string>
     <string name="auth_sign_in">Sign in</string>
+    <string name="auth_sign_in_again">Sign in again</string>
+    <string name="refresh">Refresh</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_profile">Profile</string>
     <string name="settings_profile_lock">Profile PIN</string>

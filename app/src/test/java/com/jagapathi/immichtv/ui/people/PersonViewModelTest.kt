@@ -77,6 +77,7 @@ class PersonViewModelTest {
         val error = viewModel.awaitError()
 
         assertTrue(error.isGone)
+        assertFalse(error.isSessionExpired)
         assertEquals(UiText(R.string.error_person_unavailable), error.message)
     }
 
@@ -94,6 +95,7 @@ class PersonViewModelTest {
 
         val error = viewModel.awaitError()
         assertFalse(error.isGone)
+        assertFalse(error.isSessionExpired)
         assertEquals(
             UiText(R.string.error_load_person, UiText(R.string.error_server, 503)),
             error.message
@@ -102,5 +104,15 @@ class PersonViewModelTest {
         fail = false
         viewModel.retry()
         viewModel.state.await { it is PersonUiState.Ready }
+    }
+
+    @Test
+    fun `401 marks session expired without treating the person as gone`() = runBlocking {
+        val viewModel = viewModel { respondJson("{}", HttpStatusCode.Unauthorized) }
+
+        val error = viewModel.awaitError()
+        assertFalse(error.isGone)
+        assertTrue(error.isSessionExpired)
+        assertEquals(UiText(R.string.error_load_person, UiText(R.string.error_session_expired)), error.message)
     }
 }

@@ -1,11 +1,16 @@
 package com.jagapathi.immichtv.ui.main
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jagapathi.immichtv.data.ProfileSessionManager
+import com.jagapathi.immichtv.util.MonotonicClock
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -16,7 +21,8 @@ data class LogoutEvent(val hasRemainingProfiles: Boolean)
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
-    private val sessionManager: ProfileSessionManager
+    private val sessionManager: ProfileSessionManager,
+    private val clock: MonotonicClock = MonotonicClock(SystemClock::elapsedRealtime)
 ) : ViewModel() {
     val activeProfile = sessionManager.activeProfile
     val profiles = sessionManager.profiles
@@ -28,13 +34,51 @@ class MainViewModel @Inject constructor(
     private val _isLoggingOut = MutableStateFlow(false)
     val isLoggingOut = _isLoggingOut.asStateFlow()
 
+    private val refreshLock = Any()
+    private var profileRefreshJob: Job? = null
+    private var lastProfileRefreshAtMillis: Long? = null
+
+    internal val activeProfileRefreshJob: Job?
+        get() = synchronized(refreshLock) { profileRefreshJob }
+
     init {
-        viewModelScope.launch {
-            activeProfile.value?.id?.let { sessionManager.refreshProfile(it) }
-        }
+        refreshActiveProfile()
     }
 
     fun avatarFile(profileId: String): File? = sessionManager.avatarFile(profileId)
+
+    fun refreshActiveProfile() {
+        val profileId = activeProfile.value?.id ?: return
+        val job = synchronized(refreshLock) {
+            profileRefreshJob?.cancel()
+            viewModelScope.launch(start = CoroutineStart.LAZY) {
+                val self = currentCoroutineContext()[Job]
+                try {
+                    sessionManager.refreshProfile(profileId)
+                    synchronized(refreshLock) {
+                        if (profileRefreshJob === self) {
+                            lastProfileRefreshAtMillis = clock.elapsedRealtimeMillis()
+                            profileRefreshJob = null
+                        }
+                    }
+                } finally {
+                    synchronized(refreshLock) {
+                        if (profileRefreshJob === self) profileRefreshJob = null
+                    }
+                }
+            }.also { profileRefreshJob = it }
+        }
+        job.start()
+    }
+
+    fun refreshActiveProfileIfStale() {
+        val shouldRefresh = synchronized(refreshLock) {
+            if (profileRefreshJob?.isActive == true) return@synchronized false
+            val last = lastProfileRefreshAtMillis
+            last == null || clock.elapsedRealtimeMillis() - last >= MonotonicClock.STALE_REFRESH_MILLIS
+        }
+        if (shouldRefresh) refreshActiveProfile()
+    }
 
     fun logout() {
         val profileId = activeProfile.value?.id ?: return

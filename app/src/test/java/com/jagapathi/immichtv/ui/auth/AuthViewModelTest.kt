@@ -178,6 +178,7 @@ class AuthViewModelTest {
         vm.onPasswordChange("wrong")
         vm.login()
         assertEquals(UiText(R.string.auth_error_invalid_credentials), vm.errorMessage.await { it != null })
+        assertFalse(vm.isLoading.value)
 
         body = """{"message": "Password login has been disabled"}"""
         vm.login()
@@ -185,6 +186,7 @@ class AuthViewModelTest {
             UiText(R.string.auth_error_password_login_disabled),
             vm.errorMessage.await { it != UiText(R.string.auth_error_invalid_credentials) && it != null }
         )
+        assertFalse(vm.isLoading.value)
     }
 
     @Test
@@ -216,5 +218,42 @@ class AuthViewModelTest {
             vm.errorMessage.await { it != null }
         )
         assertNull(vm.loginSuccessProfileId.value)
+    }
+
+    @Test
+    fun `re-authentication route prefills credentials, exposes flags, and preserves existing PIN`() = runBlocking {
+        immich = FakeImmich(handler = { request ->
+            when (request.url.encodedPath) {
+                "/api/auth/login" -> respondJson("""{"accessToken": "fresh-tok", "userId": "user-1"}""", HttpStatusCode.Created)
+                "/api/users/me" -> respondJson("""{"id": "user-1", "email": "user@example.com", "name": "User"}""")
+                "/api/auth/logout" -> respondJson("""{"successful": true}""")
+                else -> error("Unexpected ${request.url}")
+            }
+        })
+        val sessionManager = immich.sessionManager(tempFolder.newFolder())
+        sessionManager.setPin(immich.profile.id, "1234")
+
+        val vm = AuthViewModel(
+            route = Auth(
+                prefillServerUrl = immich.profile.credentials.serverUrl,
+                prefillEmail = immich.profile.email,
+                reauthForName = immich.profile.name,
+                isReauthenticating = true
+            ),
+            sessionManager = sessionManager
+        )
+
+        assertTrue(vm.isReauthenticating)
+        assertEquals("User", vm.reauthForName)
+        assertEquals("http://immich.local", vm.serverUrl.value)
+        assertEquals("user@example.com", vm.email.value)
+
+        vm.onPasswordChange("pw")
+        vm.login()
+
+        assertEquals(immich.profile.id, vm.loginSuccessProfileId.await { it != null })
+        val updated = immich.repository.activeProfile.value!!
+        assertEquals("fresh-tok", updated.credentials.accessToken)
+        assertTrue(updated.hasPin)
     }
 }

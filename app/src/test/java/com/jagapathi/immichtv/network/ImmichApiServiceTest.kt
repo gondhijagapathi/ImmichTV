@@ -19,6 +19,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -345,6 +346,26 @@ class ImmichApiServiceTest {
         assertEquals(UiText(R.string.error_generic, "IllegalStateException"), IllegalStateException("   ").toUserMessage())
         val anonymous = object : RuntimeException() {}
         assertEquals(UiText(R.string.error_generic, anonymous.javaClass.name), anonymous.toUserMessage())
+    }
+
+    @Test
+    fun `isSessionExpired matches only HTTP 401 responses`() = runBlocking {
+        suspend fun exceptionFor(status: HttpStatusCode): Exception {
+            val client = jsonClient { respond("{}", status, jsonHeaders) }
+            try {
+                ImmichApiService(client, mockConfig).getUserMe()
+                fail("Expected failure")
+            } catch (e: Exception) {
+                return e
+            }
+            error("unreachable")
+        }
+
+        assertTrue(exceptionFor(HttpStatusCode.Unauthorized).isSessionExpired())
+        assertFalse(exceptionFor(HttpStatusCode.Forbidden).isSessionExpired())
+        assertFalse(exceptionFor(HttpStatusCode.NotFound).isSessionExpired())
+        assertFalse(exceptionFor(HttpStatusCode.InternalServerError).isSessionExpired())
+        assertFalse(SocketTimeoutException("timed out").isSessionExpired())
     }
 
     @Test

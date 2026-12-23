@@ -36,6 +36,8 @@ class AuthViewModel @AssistedInject constructor(
     val isAddingProfile: Boolean = sessionManager.profiles.value.isNotEmpty()
     val resetPinProfileId: String? = route.resetPinProfileId
     val resetPinForName: String? = route.resetPinForName
+    val isReauthenticating: Boolean = route.isReauthenticating
+    val reauthForName: String? = route.reauthForName
 
     private val _serverUrl = MutableStateFlow(route.prefillServerUrl.orEmpty())
     val serverUrl = _serverUrl.asStateFlow()
@@ -90,6 +92,8 @@ class AuthViewModel @AssistedInject constructor(
 
             if (!_isLoading.compareAndSet(expect = false, update = true)) return@launch
             _errorMessage.value = null
+            var savedProfileId: String? = null
+            var errorText: UiText? = null
             try {
                 val saved = sessionManager.signIn(
                     serverUrl = serverUrl,
@@ -98,17 +102,21 @@ class AuthViewModel @AssistedInject constructor(
                     resetPinProfileId = resetPinProfileId
                 )
                 _password.value = ""
-                _isLoading.value = false
-                _loginSuccessProfileId.value = saved.id
+                savedProfileId = saved.id
             } catch (e: CancellationException) {
                 throw e
             } catch (e: WrongResetAccountException) {
-                showError(UiText(R.string.auth_error_wrong_reset_account, e.expectedName))
+                errorText = UiText(R.string.auth_error_wrong_reset_account, e.expectedName)
             } catch (e: Exception) {
                 Log.w(TAG, "Login failed", e)
-                showError(loginErrorMessage(e))
+                errorText = loginErrorMessage(e)
             } finally {
                 _isLoading.value = false
+            }
+            if (savedProfileId != null) {
+                _loginSuccessProfileId.value = savedProfileId
+            } else if (errorText != null) {
+                showError(errorText)
             }
         }
     }

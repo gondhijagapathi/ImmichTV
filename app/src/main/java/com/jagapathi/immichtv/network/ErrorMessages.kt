@@ -7,6 +7,7 @@ import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.RedirectResponseException
 import io.ktor.client.plugins.ServerResponseException
+import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.ContentConvertException
 import kotlinx.serialization.SerializationException
 import java.net.ConnectException
@@ -15,6 +16,10 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
+
+/** True when the server rejected the request with HTTP 401 (expired or revoked session). */
+fun Throwable.isSessionExpired(): Boolean =
+    this is ClientRequestException && response.status == HttpStatusCode.Unauthorized
 
 /** Turns a failed Immich request into a message that makes sense on the TV screen. */
 fun Throwable.toUserMessage(): UiText = when (this) {
