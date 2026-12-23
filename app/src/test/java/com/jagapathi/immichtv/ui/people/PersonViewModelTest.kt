@@ -1,9 +1,11 @@
 package com.jagapathi.immichtv.ui.people
 
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.testing.FakeImmich
 import com.jagapathi.immichtv.testing.await
 import com.jagapathi.immichtv.testing.respondJson
+import com.jagapathi.immichtv.ui.components.UiText
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
@@ -75,10 +77,7 @@ class PersonViewModelTest {
         val error = viewModel.awaitError()
 
         assertTrue(error.isGone)
-        assertEquals(
-            "This person isn't available anymore. They may have been removed or merged with someone else.",
-            error.message
-        )
+        assertEquals(UiText(R.string.error_person_unavailable), error.message)
     }
 
     @Test
@@ -96,7 +95,7 @@ class PersonViewModelTest {
         val error = viewModel.awaitError()
         assertFalse(error.isGone)
         assertEquals(
-            "Couldn't load this person. The Immich server had an error (HTTP 503). Try again later.",
+            UiText(R.string.error_load_person, UiText(R.string.error_server, 503)),
             error.message
         )
 

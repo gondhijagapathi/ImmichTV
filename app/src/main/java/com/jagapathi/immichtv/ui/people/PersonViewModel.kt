@@ -3,9 +3,11 @@ package com.jagapathi.immichtv.ui.people
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.PreferenceRepository
 import com.jagapathi.immichtv.network.ImmichApiService
 import com.jagapathi.immichtv.network.toUserMessage
+import com.jagapathi.immichtv.ui.components.UiText
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -27,7 +29,7 @@ sealed interface PersonUiState {
     data object Loading : PersonUiState
 
     /** [isGone] when the person was deleted or merged into someone else, so retrying won't help. */
-    data class Error(val message: String, val isGone: Boolean) : PersonUiState
+    data class Error(val message: UiText, val isGone: Boolean) : PersonUiState
 
     /** [assetCount] is how many photos and videos the person is in. */
     data class Ready(val person: PersonUi, val assetCount: Int) : PersonUiState
@@ -80,9 +82,9 @@ class PersonViewModel @AssistedInject constructor(
         // Immich answers 400 for people that don't exist or that the user can't see.
         val status = (e as? ClientRequestException)?.response?.status
         if (status == HttpStatusCode.BadRequest || status == HttpStatusCode.NotFound) {
-            PersonUiState.Error("This person isn't available anymore. They may have been removed or merged with someone else.", isGone = true)
+            PersonUiState.Error(UiText(R.string.error_person_unavailable), isGone = true)
         } else {
-            PersonUiState.Error("Couldn't load this person. ${e.toUserMessage()}", isGone = false)
+            PersonUiState.Error(UiText(R.string.error_load_person, e.toUserMessage()), isGone = false)
         }
     }
 

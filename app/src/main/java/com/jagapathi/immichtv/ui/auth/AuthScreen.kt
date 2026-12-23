@@ -61,6 +61,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.network.needsLocalNetworkPermission
+import com.jagapathi.immichtv.ui.components.asString
 import com.jagapathi.immichtv.ui.components.tryRequestFocus
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -221,7 +222,7 @@ fun AuthScreen(
             errorMessage?.let { message ->
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = message,
+                    text = message.asString(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center

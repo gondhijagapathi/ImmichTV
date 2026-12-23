@@ -4,12 +4,14 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.PreferenceRepository
 import com.jagapathi.immichtv.model.TimeBucketDto
 import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.network.ImmichApiService
 import com.jagapathi.immichtv.network.ImmichApiService.ThumbnailSize
 import com.jagapathi.immichtv.network.toUserMessage
+import com.jagapathi.immichtv.ui.components.UiText
 import com.jagapathi.immichtv.ui.video.VideoPlayerFactory
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -40,7 +42,7 @@ import java.time.format.DateTimeParseException
 
 sealed interface TimelineUiState {
     data object Loading : TimelineUiState
-    data class Error(val message: String) : TimelineUiState
+    data class Error(val message: UiText) : TimelineUiState
     data class Ready(val layout: TimelineLayout, val loadId: Int = 0, val apiBaseUrl: String = "") : TimelineUiState
 }
 
@@ -64,7 +66,7 @@ class TimelineViewModel @AssistedInject constructor(
 
     private sealed interface Months {
         data object Loading : Months
-        data class Error(val message: String) : Months
+        data class Error(val message: UiText) : Months
         data class Loaded(val loadId: Int, val apiBaseUrl: String, val months: List<TimelineMonth>) : Months
     }
 
@@ -104,7 +106,7 @@ class TimelineViewModel @AssistedInject constructor(
             .stateIn(viewModelScope, SharingStarted.Eagerly, TimelineUiState.Loading)
     }
 
-    private val _monthError = MutableStateFlow<String?>(null)
+    private val _monthError = MutableStateFlow<UiText?>(null)
 
     /** Why the last month failed to load, until one loads successfully. */
     val monthError = _monthError.asStateFlow()
@@ -137,7 +139,7 @@ class TimelineViewModel @AssistedInject constructor(
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed to load the timeline", e)
-            Months.Error("Couldn't load your photos. ${e.toUserMessage()}")
+            Months.Error(UiText(R.string.error_load_photos, e.toUserMessage()))
         }
     }
 
@@ -219,7 +221,7 @@ class TimelineViewModel @AssistedInject constructor(
             // The month stays unloaded so it can be retried via retryFailedMonths() or when scrolled back into view.
             Log.w(TAG, "Failed to load time bucket $bucket", e)
             if (shouldReport && (months.value as? Months.Loaded)?.loadId == loadId) {
-                _monthError.value = "Couldn't load some photos. ${e.toUserMessage()}"
+                _monthError.value = UiText(R.string.error_load_some_photos, e.toUserMessage())
             }
         } finally {
             if (job != null) {
