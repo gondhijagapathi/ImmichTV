@@ -2,10 +2,12 @@ package com.jagapathi.immichtv.data
 
 import android.util.Log
 import androidx.datastore.core.DataStore
+import com.jagapathi.immichtv.model.CustomHeader
 import com.jagapathi.immichtv.model.ImmichCredentials
 import com.jagapathi.immichtv.model.ProfilePin
 import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.network.ImmichApiConfig
+import com.jagapathi.immichtv.network.sanitizeCustomHeaders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -177,6 +179,33 @@ class PreferenceRepository(
                     if (it.id == profileId) it.copy(pinHash = pin) else it
                 },
                 screensaver = nextScreensaver
+            )
+        }
+        return updated
+    }
+
+    suspend fun updateProfileCustomHeaders(
+        profileId: String,
+        customHeaders: List<CustomHeader>
+    ): Boolean = updateProfileCustomHeaders(profileId) { customHeaders }
+
+    suspend fun updateProfileCustomHeaders(
+        profileId: String,
+        transform: (List<CustomHeader>) -> List<CustomHeader>
+    ): Boolean {
+        var updated = false
+        updateSettings { settings ->
+            val target = settings.profiles.find { it.id == profileId } ?: return@updateSettings settings
+            val sanitized = sanitizeCustomHeaders(transform(target.credentials.customHeaders))
+            updated = true
+            settings.copy(
+                profiles = settings.profiles.map {
+                    if (it.id == profileId) {
+                        it.copy(credentials = it.credentials.copy(customHeaders = sanitized))
+                    } else {
+                        it
+                    }
+                }
             )
         }
         return updated

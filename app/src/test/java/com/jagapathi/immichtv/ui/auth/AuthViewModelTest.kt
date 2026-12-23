@@ -256,4 +256,291 @@ class AuthViewModelTest {
         assertEquals("fresh-tok", updated.credentials.accessToken)
         assertTrue(updated.hasPin)
     }
+
+    @Test
+    fun `signs in with API key and custom headers and maps 401 to invalid API key`() = runBlocking {
+        var unauthorized = true
+        val vm = viewModel { request ->
+            assertEquals("cid-42", request.headers["CF-Access-Client-Id"])
+            assertEquals("api-key-99", request.headers[com.jagapathi.immichtv.network.AuthInterceptor.API_KEY_HEADER])
+            if (unauthorized) {
+                respondJson("""{"message":"Invalid API key"}""", HttpStatusCode.Unauthorized)
+            } else {
+                respondJson("""{"id":"u7","email":"sso@example.com","name":"SSO User"}""")
+            }
+        }
+
+        vm.onAuthMethodChange(com.jagapathi.immichtv.model.AuthMethod.ApiKey)
+        vm.onServerUrlChange("https://photos.example.com")
+        assertNull(vm.addCustomHeader("CF-Access-Client-Id", "cid-42"))
+        vm.login()
+        assertEquals(UiText(R.string.auth_error_empty_api_key), vm.errorMessage.value)
+
+        vm.onApiKeyChange("api-key-99")
+        vm.login()
+        assertEquals(UiText(R.string.auth_error_invalid_api_key), vm.errorMessage.await { it != null })
+
+        unauthorized = false
+        vm.login()
+        val expectedId = UserProfile.idFor("https://photos.example.com", "u7")
+        assertEquals(expectedId, vm.loginSuccessProfileId.await { it != null })
+        assertEquals("", vm.apiKey.value)
+        val saved = immich.repository.activeProfile.value!!
+        assertEquals(com.jagapathi.immichtv.model.AuthMethod.ApiKey, saved.credentials.authMethod)
+        assertEquals(
+            listOf(com.jagapathi.immichtv.model.CustomHeader("CF-Access-Client-Id", "cid-42")),
+            saved.credentials.customHeaders
+        )
+    }
+
+    @Test
+    fun `discovers LAN servers and fills serverUrl on selection`() = runBlocking {
+        immich = FakeImmich(handler = { error("Unexpected") })
+        immich.repository.clearCredentials()
+        val fakeDiscovery = object : com.jagapathi.immichtv.network.ServerDiscovery {
+            override fun discover() = kotlinx.coroutines.flow.flowOf(
+                com.jagapathi.immichtv.network.DiscoveredServer("Home NAS", "http://192.168.1.50:2283", "v2.3.0")
+            )
+        }
+        val vm = AuthViewModel(
+            route = Auth(),
+            sessionManager = immich.sessionManager(tempFolder.newFolder()),
+            serverDiscovery = fakeDiscovery,
+            pairingServerFactory = object : com.jagapathi.immichtv.network.PairingServerFactory {
+                override fun start(
+                    prefillServerUrl: String,
+                    defaultAuthMethod: com.jagapathi.immichtv.model.AuthMethod,
+                    onSubmitted: (com.jagapathi.immichtv.network.PairingSubmission) -> Unit,
+                    onLockedOut: () -> Unit
+                ) = throw com.jagapathi.immichtv.network.NoLocalNetworkException()
+            }
+        )
+
+        vm.startDiscovery()
+        val found = vm.discoveredServers.await { it.isNotEmpty() }
+        assertEquals("http://192.168.1.50:2283", found.single().url)
+
+        vm.selectDiscoveredServer(found.single())
+        assertEquals("http://192.168.1.50:2283", vm.serverUrl.value)
+        assertFalse(vm.isDiscovering.value)
+    }
+
+    @Test
+    fun `phone pairing submission populates credentials, closes pairing session, and signs in`() = runBlocking {
+        immich = FakeImmich(handler = { request ->
+            assertEquals("cf-id", request.headers["CF-Access-Client-Id"])
+            when (request.url.encodedPath) {
+                "/api/users/me" -> respondJson("""{"id":"u8","email":"phone@example.com","name":"Phone User"}""")
+                else -> error("Unexpected ${request.url}")
+            }
+        })
+        immich.repository.clearCredentials()
+        var closed = false
+        var submitCallback: ((com.jagapathi.immichtv.network.PairingSubmission) -> Unit)? = null
+        val fakePairingFactory = object : com.jagapathi.immichtv.network.PairingServerFactory {
+            override fun start(
+                prefillServerUrl: String,
+                defaultAuthMethod: com.jagapathi.immichtv.model.AuthMethod,
+                onSubmitted: (com.jagapathi.immichtv.network.PairingSubmission) -> Unit,
+                onLockedOut: () -> Unit
+            ): com.jagapathi.immichtv.network.PairingSession {
+                submitCallback = onSubmitted
+                return object : com.jagapathi.immichtv.network.PairingSession {
+                    override val info = com.jagapathi.immichtv.network.PairingSessionInfo(
+                        qrUrl = "http://192.168.1.15:9999/pair/tok",
+                        manualUrl = "http://192.168.1.15:9999",
+                        shortCode = "654321",
+                        expiresAtElapsedMillis = (System.nanoTime() / 1_000_000L) + 60_000L
+                    )
+                    override fun close() { closed = true }
+                }
+            }
+        }
+        val vm = AuthViewModel(
+            route = Auth(),
+            sessionManager = immich.sessionManager(tempFolder.newFolder()),
+            serverDiscovery = object : com.jagapathi.immichtv.network.ServerDiscovery {
+                override fun discover() = kotlinx.coroutines.flow.emptyFlow<com.jagapathi.immichtv.network.DiscoveredServer>()
+            },
+            pairingServerFactory = fakePairingFactory
+        )
+
+        vm.startPhonePairing()
+        assertTrue(vm.pairingState.await { it is PairingUiState.Active } is PairingUiState.Active)
+
+        submitCallback!!.invoke(
+            com.jagapathi.immichtv.network.PairingSubmission(
+                serverUrl = "https://immich.example.com",
+                authMethod = com.jagapathi.immichtv.model.AuthMethod.ApiKey,
+                apiKey = "key-from-phone",
+                customHeaders = listOf(com.jagapathi.immichtv.model.CustomHeader("CF-Access-Client-Id", "cf-id"))
+            )
+        )
+
+        val expectedId = UserProfile.idFor("https://immich.example.com", "u8")
+        assertEquals(expectedId, vm.loginSuccessProfileId.await { it != null })
+        assertTrue(closed)
+        assertEquals(PairingUiState.Idle, vm.pairingState.value)
+    }
+
+    @Test
+    fun `rejects API key with control characters before contacting the server`() = runBlocking {
+        val vm = viewModel()
+        vm.onAuthMethodChange(com.jagapathi.immichtv.model.AuthMethod.ApiKey)
+        vm.onServerUrlChange("https://photos.example.com")
+        vm.onApiKeyChange("secret\nkey")
+        vm.login()
+
+        assertEquals(UiText(R.string.auth_error_invalid_api_key_format), vm.errorMessage.value)
+        assertTrue(immich.requests.isEmpty())
+    }
+
+    @Test
+    fun `supports Forgot PIN reset with API key and rejects mismatched account without logout call`() = runBlocking {
+        var matchedUser = false
+        var logoutCalled = false
+        immich = FakeImmich(handler = { request ->
+            when (request.url.encodedPath) {
+                "/api/users/me" -> if (matchedUser) {
+                    respondJson("""{"id": "user-1", "email": "user@example.com", "name": "User"}""")
+                } else {
+                    respondJson("""{"id": "other-user", "email": "other@example.com", "name": "Other"}""")
+                }
+                "/api/auth/logout" -> {
+                    logoutCalled = true
+                    respondJson("""{"successful": true}""")
+                }
+                else -> error("Unexpected ${request.url}")
+            }
+        })
+        val sessionManager = immich.sessionManager(tempFolder.newFolder())
+        sessionManager.setPin(immich.profile.id, "1234")
+        assertTrue(immich.repository.activeProfile.value!!.hasPin)
+
+        val vm = AuthViewModel(
+            route = Auth(
+                prefillServerUrl = immich.profile.credentials.serverUrl,
+                prefillAuthMethod = com.jagapathi.immichtv.model.AuthMethod.ApiKey,
+                resetPinProfileId = immich.profile.id,
+                resetPinForName = immich.profile.name
+            ),
+            sessionManager = sessionManager
+        )
+
+        vm.onApiKeyChange("other-key")
+        vm.login()
+        assertEquals(
+            UiText(R.string.auth_error_wrong_reset_account, immich.profile.name),
+            vm.errorMessage.await { it != null }
+        )
+        assertFalse(logoutCalled)
+        assertTrue(immich.repository.activeProfile.value!!.hasPin)
+
+        matchedUser = true
+        vm.onApiKeyChange("owner-key")
+        vm.login()
+        assertEquals(immich.profile.id, vm.loginSuccessProfileId.await { it != null })
+        assertFalse(immich.repository.activeProfile.value!!.hasPin)
+    }
+
+    @Test
+    fun `ignores stale pairing callback after cancel and transitions to error on lockout`() = runBlocking {
+        immich = FakeImmich(handler = { error("Stale pairing callback must not trigger network login") })
+        immich.repository.clearCredentials()
+        var lastSubmit: ((com.jagapathi.immichtv.network.PairingSubmission) -> Unit)? = null
+        var lastLockedOut: (() -> Unit)? = null
+        val fakeFactory = object : com.jagapathi.immichtv.network.PairingServerFactory {
+            override fun start(
+                prefillServerUrl: String,
+                defaultAuthMethod: com.jagapathi.immichtv.model.AuthMethod,
+                onSubmitted: (com.jagapathi.immichtv.network.PairingSubmission) -> Unit,
+                onLockedOut: () -> Unit
+            ): com.jagapathi.immichtv.network.PairingSession {
+                lastSubmit = onSubmitted
+                lastLockedOut = onLockedOut
+                return object : com.jagapathi.immichtv.network.PairingSession {
+                    override val info = com.jagapathi.immichtv.network.PairingSessionInfo(
+                        qrUrl = "http://192.168.1.15:9999/pair/tok",
+                        manualUrl = "http://192.168.1.15:9999",
+                        shortCode = "123456",
+                        expiresAtElapsedMillis = (System.nanoTime() / 1_000_000L) + 60_000L
+                    )
+                    override fun close() = Unit
+                }
+            }
+        }
+        val vm = AuthViewModel(
+            route = Auth(),
+            sessionManager = immich.sessionManager(tempFolder.newFolder()),
+            pairingServerFactory = fakeFactory
+        )
+
+        // Start, cancel, then deliver a late callback -> must be ignored.
+        vm.startPhonePairing()
+        vm.pairingState.await { it is PairingUiState.Active }
+        val staleSubmit = lastSubmit!!
+        vm.stopPhonePairing()
+        staleSubmit.invoke(
+            com.jagapathi.immichtv.network.PairingSubmission(
+                serverUrl = "https://immich.example.com",
+                authMethod = com.jagapathi.immichtv.model.AuthMethod.ApiKey,
+                apiKey = "stale-key"
+            )
+        )
+        assertEquals("", vm.serverUrl.value)
+        assertTrue(immich.requests.isEmpty())
+
+        // Restart pairing and trigger lockout -> pairingState becomes Error(pairing_locked_out).
+        vm.startPhonePairing()
+        vm.pairingState.await { it is PairingUiState.Active }
+        lastLockedOut!!.invoke()
+        assertEquals(
+            PairingUiState.Error(UiText(R.string.pairing_locked_out)),
+            vm.pairingState.await { it is PairingUiState.Error }
+        )
+    }
+
+    @Test
+    fun `preloads saved custom headers only during unlocked reauth and never during locked PIN reset`() = runBlocking {
+        val headerProfile = UserProfile(
+            id = UserProfile.idFor("https://immich.local", "user-1"),
+            name = "User",
+            profilePictureUrl = null,
+            credentials = com.jagapathi.immichtv.model.ImmichCredentials(
+                serverUrl = "https://immich.local",
+                accessToken = "tok",
+                customHeaders = listOf(com.jagapathi.immichtv.model.CustomHeader("CF-Access-Client-Secret", "top-secret"))
+            ),
+            email = "user@example.com",
+            userId = "user-1"
+        )
+        immich = FakeImmich(
+            handler = { error("Unexpected") },
+            initialProfiles = listOf(headerProfile),
+            initialActiveProfileId = headerProfile.id
+        )
+        val sessionManager = immich.sessionManager(tempFolder.newFolder())
+
+        val reauthVm = AuthViewModel(
+            route = Auth(
+                prefillServerUrl = headerProfile.credentials.serverUrl,
+                prefillEmail = headerProfile.email,
+                reauthProfileId = headerProfile.id,
+                isReauthenticating = true
+            ),
+            sessionManager = sessionManager
+        )
+        assertEquals(1, reauthVm.customHeaders.value.size)
+
+        val resetPinVm = AuthViewModel(
+            route = Auth(
+                prefillServerUrl = headerProfile.credentials.serverUrl,
+                prefillEmail = headerProfile.email,
+                resetPinProfileId = headerProfile.id,
+                resetPinForName = headerProfile.name
+            ),
+            sessionManager = sessionManager
+        )
+        assertTrue(resetPinVm.customHeaders.value.isEmpty())
+    }
 }

@@ -26,7 +26,9 @@ import coil3.request.allowRgb565
 import coil3.serviceLoaderEnabled
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.AppSettings
+import com.jagapathi.immichtv.data.PhotoQuality
 import com.jagapathi.immichtv.data.PreferenceRepository
+import com.jagapathi.immichtv.data.ScreensaverPreferences
 import com.jagapathi.immichtv.model.ImmichCredentials
 import com.jagapathi.immichtv.network.AuthInterceptor
 import com.jagapathi.immichtv.network.ImmichApiConfig
@@ -71,6 +73,8 @@ class ImmichDreamService : DreamService() {
     private var isolatedLoader: ImageLoader? = null
     private var isolatedClient: OkHttpClient? = null
     private var boundCredentials: ImmichCredentials? = null
+    private var boundPreferences: ScreensaverPreferences? = null
+    private var boundPhotoQuality: PhotoQuality? = null
 
     private var uiState by mutableStateOf<ScreensaverUiState>(ScreensaverUiState.Loading)
     private var activeLoader by mutableStateOf<ImageLoader?>(null)
@@ -110,11 +114,12 @@ class ImmichDreamService : DreamService() {
         setContentView(composeView)
         launchRefresh(scope)
 
-        // Immediately drop displayed photos and cached bitmaps if access is revoked mid-dream.
+        // Immediately drop displayed photos if access is revoked mid-dream, or refresh if
+        // credentials (e.g. rotated tokens/custom headers), preferences, or quality changed.
         scope.launch {
             preferenceRepository.settings.drop(1).collect { updated ->
                 val settings = updated ?: return@collect
-                when (feedLoader.evaluateAccess(settings)) {
+                when (val access = feedLoader.evaluateAccess(settings)) {
                     ScreensaverAccess.Disabled -> {
                         refreshJob?.cancel()
                         uiState = ScreensaverUiState.Message(R.string.screensaver_disabled_hint)
@@ -125,7 +130,14 @@ class ImmichDreamService : DreamService() {
                         uiState = ScreensaverUiState.Message(R.string.screensaver_pin_locked_hint)
                         releaseIsolatedLoader()
                     }
-                    is ScreensaverAccess.Allowed -> Unit
+                    is ScreensaverAccess.Allowed -> {
+                        if (boundCredentials != access.profile.credentials ||
+                            boundPreferences != access.preferences ||
+                            boundPhotoQuality != access.photoQuality
+                        ) {
+                            launchRefresh(scope)
+                        }
+                    }
                 }
             }
         }
@@ -182,6 +194,8 @@ class ImmichDreamService : DreamService() {
                         }
                     }
                     is ScreensaverFeedResult.Ready -> {
+                        boundPreferences = result.preferences
+                        boundPhotoQuality = settings.viewer.photoQuality
                         if (boundCredentials != result.credentials || isolatedLoader == null) {
                             val previousClient = isolatedClient
                             val previousLoader = isolatedLoader
@@ -250,6 +264,8 @@ class ImmichDreamService : DreamService() {
         isolatedLoader = null
         activeLoader = null
         boundCredentials = null
+        boundPreferences = null
+        boundPhotoQuality = null
         shutdownLoader(client, loader)
     }
 

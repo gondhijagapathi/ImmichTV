@@ -1,16 +1,23 @@
 package com.jagapathi.immichtv.ui.settings
 
 import com.jagapathi.immichtv.R
+import com.jagapathi.immichtv.data.MediaCacheManager
 import com.jagapathi.immichtv.data.PhotoQuality
 import com.jagapathi.immichtv.data.ScreensaverSource
+import com.jagapathi.immichtv.model.CustomHeader
 import com.jagapathi.immichtv.model.ImmichCredentials
 import com.jagapathi.immichtv.model.ProfilePin
 import com.jagapathi.immichtv.model.UserProfile
+import com.jagapathi.immichtv.network.CustomHeaderError
+import com.jagapathi.immichtv.network.ServerDiagnosticsRunner
+import com.jagapathi.immichtv.network.UpdateCheckResult
+import com.jagapathi.immichtv.network.UpdateChecker
 import com.jagapathi.immichtv.screensaver.ScreensaverFeedLoader
 import com.jagapathi.immichtv.screensaver.ScreensaverUiState
 import com.jagapathi.immichtv.testing.FakeImmich
 import com.jagapathi.immichtv.testing.await
 import com.jagapathi.immichtv.testing.respondJson
+import com.jagapathi.immichtv.util.MonotonicClock
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -46,11 +53,37 @@ class SettingsViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private class FakeCacheManager(var sizeBytes: Long = 12_345L) : MediaCacheManager {
+        var clearCalls = 0
+        override suspend fun diskCacheSizeBytes(): Long = sizeBytes
+        override suspend fun clearCaches() {
+            clearCalls++
+            sizeBytes = 0L
+        }
+    }
+
+    private fun createViewModel(
+        immich: FakeImmich,
+        avatarDirName: String,
+        cacheManager: MediaCacheManager = FakeCacheManager(),
+        updateChecker: UpdateChecker = object : UpdateChecker {
+            override suspend fun checkForUpdate(currentVersion: String) =
+                UpdateCheckResult.UpToDate(currentVersion)
+        },
+        clock: MonotonicClock = MonotonicClock { 1_000L }
+    ): SettingsViewModel = SettingsViewModel(
+        repository = immich.repository,
+        sessionManager = immich.sessionManager(tempFolder.newFolder(avatarDirName)),
+        screensaverFeedLoader = ScreensaverFeedLoader(immich.apiService),
+        mediaCacheManager = cacheManager,
+        diagnosticsRunner = ServerDiagnosticsRunner(immich.apiService, clock),
+        updateChecker = updateChecker
+    )
+
     @Test
     fun `viewer and slideshow toggles persist expected transitions`() = runBlocking {
         val immich = FakeImmich(handler = { respondJson("[]") })
-        val session = immich.sessionManager(tempFolder.newFolder("avatars1"))
-        val vm = SettingsViewModel(immich.repository, session, ScreensaverFeedLoader(immich.apiService))
+        val vm = createViewModel(immich, "avatars1")
 
         vm.togglePhotoQuality()
         vm.toggleAutoPlayLivePhotos()
@@ -89,8 +122,7 @@ class SettingsViewModelTest {
             initialProfiles = listOf(alice, bob),
             initialActiveProfileId = alice.id
         )
-        val session = immich.sessionManager(tempFolder.newFolder("avatars2"))
-        val vm = SettingsViewModel(immich.repository, session, ScreensaverFeedLoader(immich.apiService))
+        val vm = createViewModel(immich, "avatars2")
 
         // Cannot opt into PIN bypass while screensaver is disabled.
         vm.toggleAllowScreensaverWhenPinLocked()
@@ -146,8 +178,7 @@ class SettingsViewModelTest {
                 }
             }
         )
-        val session = immich.sessionManager(tempFolder.newFolder("avatars3"))
-        val vm = SettingsViewModel(immich.repository, session, ScreensaverFeedLoader(immich.apiService))
+        val vm = createViewModel(immich, "avatars3")
 
         vm.startScreensaverPreview()
         val playing = vm.screensaverPreview.await { it is ScreensaverUiState.Playing } as ScreensaverUiState.Playing
@@ -160,11 +191,123 @@ class SettingsViewModelTest {
     @Test
     fun `startScreensaverPreview reports empty message when source has no photos`() = runBlocking {
         val immich = FakeImmich(handler = { respondJson("[]") })
-        val session = immich.sessionManager(tempFolder.newFolder("avatars4"))
-        val vm = SettingsViewModel(immich.repository, session, ScreensaverFeedLoader(immich.apiService))
+        val vm = createViewModel(immich, "avatars4")
 
         vm.startScreensaverPreview()
         val empty = vm.screensaverPreview.await { it is ScreensaverUiState.Message }
         assertEquals(ScreensaverUiState.Message(R.string.screensaver_empty_hint), empty)
+    }
+
+    @Test
+    fun `manages active profile custom headers, diagnostics, cache clearing, and manual update check`() = runBlocking {
+        var now = 100L
+        val immich = FakeImmich(
+            handler = { request ->
+                when (request.url.encodedPath) {
+                    "/api/server/ping" -> {
+                        now += 15L
+                        respondJson("""{"res":"pong"}""")
+                    }
+                    "/api/server/version" -> respondJson("""{"major":3,"minor":2,"patch":2}""")
+                    "/api/users/me" -> respondJson("""{"id":"user-1","name":"Demo User","email":"user@example.com"}""")
+                    else -> respondJson("{}", HttpStatusCode.NotFound)
+                }
+            }
+        )
+        val cache = FakeCacheManager(sizeBytes = 5_242_880L)
+        val checker = object : UpdateChecker {
+            override suspend fun checkForUpdate(currentVersion: String): UpdateCheckResult =
+                UpdateCheckResult.UpdateAvailable(
+                    latestTag = "v2.5.0",
+                    releaseUrl = "https://github.com/gondhijagapathi/ImmichTV/releases/tag/v2.5.0",
+                    releaseNotes = "Highlights"
+                )
+        }
+        val vm = createViewModel(
+            immich = immich,
+            avatarDirName = "avatars5",
+            cacheManager = cache,
+            updateChecker = checker,
+            clock = MonotonicClock { now }
+        )
+
+        // Custom headers add/validate/remove on active profile.
+        assertEquals(CustomHeaderError.ReservedName, vm.addActiveProfileCustomHeader("Authorization", "bad"))
+        assertNull(vm.addActiveProfileCustomHeader("CF-Access-Client-Id", "cid-1"))
+        assertEquals(
+            listOf(CustomHeader("CF-Access-Client-Id", "cid-1")),
+            vm.activeProfile.await { it?.credentials?.customHeaders?.isNotEmpty() == true }!!.credentials.customHeaders
+        )
+        vm.removeActiveProfileCustomHeader("CF-Access-Client-Id")
+        assertTrue(vm.activeProfile.await { it?.credentials?.customHeaders?.isEmpty() == true }!!.credentials.customHeaders.isEmpty())
+
+        // Diagnostics.
+        vm.runConnectionDiagnostics()
+        val diag = vm.diagnosticsState.await { it is DiagnosticsUiState.Completed } as DiagnosticsUiState.Completed
+        assertTrue(diag.result.reachable)
+        assertEquals(15L, diag.result.latencyMs)
+        assertEquals("v3.2.2", diag.result.serverVersion)
+        assertEquals("Demo User", diag.result.authenticatedUser)
+
+        // Cache measurement & clear.
+        vm.refreshCacheSize()
+        assertEquals(5_242_880L, vm.cacheSizeBytes.await { it == 5_242_880L })
+        vm.clearPhotoCache()
+        assertEquals(0L, vm.cacheSizeBytes.await { it == 0L })
+        assertEquals(1, cache.clearCalls)
+        assertEquals(R.string.settings_cache_cleared, vm.cacheStatusRes.value)
+
+        // Manual update check.
+        assertEquals(UpdateUiState.Idle, vm.updateState.value)
+        vm.checkForUpdates()
+        val update = vm.updateState.await { it is UpdateUiState.Completed } as UpdateUiState.Completed
+        assertTrue(update.result is UpdateCheckResult.UpdateAvailable)
+        assertEquals("v2.5.0", (update.result as UpdateCheckResult.UpdateAvailable).latestTag)
+
+        // Updating custom headers resets stale diagnostics back to Idle.
+        assertNull(vm.addActiveProfileCustomHeader("X-Custom", "v1"))
+        assertEquals(DiagnosticsUiState.Idle, vm.diagnosticsState.await { it is DiagnosticsUiState.Idle })
+    }
+
+    @Test
+    fun `ignores duplicate diagnostics and update triggers while already running`() = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var pingCalls = 0
+        var updateCalls = 0
+        val immich = FakeImmich(
+            handler = { request ->
+                when (request.url.encodedPath) {
+                    "/api/server/ping" -> {
+                        pingCalls++
+                        gate.await()
+                        respondJson("""{"res":"pong"}""")
+                    }
+                    "/api/server/version" -> respondJson("""{"major":3,"minor":2,"patch":2}""")
+                    "/api/users/me" -> respondJson("""{"id":"user-1","name":"Demo User","email":"user@example.com"}""")
+                    else -> respondJson("{}", HttpStatusCode.NotFound)
+                }
+            }
+        )
+        val checker = object : UpdateChecker {
+            override suspend fun checkForUpdate(currentVersion: String): UpdateCheckResult {
+                updateCalls++
+                gate.await()
+                return UpdateCheckResult.UpToDate(currentVersion)
+            }
+        }
+        val vm = createViewModel(immich, "avatars6", updateChecker = checker)
+
+        vm.runConnectionDiagnostics()
+        vm.runConnectionDiagnostics()
+        vm.checkForUpdates()
+        vm.checkForUpdates()
+        assertEquals(DiagnosticsUiState.Testing, vm.diagnosticsState.value)
+        assertEquals(UpdateUiState.Checking, vm.updateState.value)
+
+        gate.complete(Unit)
+        vm.diagnosticsState.await { it is DiagnosticsUiState.Completed }
+        vm.updateState.await { it is UpdateUiState.Completed }
+        assertEquals(1, pingCalls)
+        assertEquals(1, updateCalls)
     }
 }

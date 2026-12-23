@@ -535,6 +535,8 @@ class Handler(BaseHTTPRequestHandler):
     library: Library
     email: str
     password: str
+    api_key: str = "demo-api-key"
+    required_headers: list = []
     sessions: set = set()
     sessions_guard = threading.Lock()
     delay: float
@@ -550,7 +552,16 @@ class Handler(BaseHTTPRequestHandler):
             return auth[7:]
         return None
 
+    def _has_required_headers(self):
+        for name, expected in self.required_headers:
+            if self.headers.get(name) != expected:
+                return False
+        return True
+
     def _is_authorized(self):
+        api_key = self.headers.get("x-api-key", "").strip()
+        if api_key and self.api_key and api_key == self.api_key:
+            return True
         token = self._bearer_token()
         if not token:
             return False
@@ -603,6 +614,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path.rstrip("/")
         if not path.startswith("/api/"):
             return self.not_found()
+        if not self._has_required_headers():
+            return self.send_json({"message": "Missing required proxy header", "statusCode": 403,
+                                   "error": "Forbidden"}, HTTPStatus.FORBIDDEN)
         path = path[len("/api"):]
         length = int(self.headers.get("Content-Length", "0") or "0")
         raw = self.rfile.read(length) if length > 0 else b"{}"
@@ -670,6 +684,9 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path.rstrip("/")
         if not path.startswith("/api/"):
             return self.send_json({"message": "Not found", "statusCode": 404}, HTTPStatus.NOT_FOUND)
+        if not self._has_required_headers():
+            return self.send_json({"message": "Missing required proxy header", "statusCode": 403,
+                                   "error": "Forbidden"}, HTTPStatus.FORBIDDEN)
         path = path[len("/api"):]
 
         if path == "/server/ping":
@@ -683,6 +700,8 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(self.delay)
 
         parts = path.strip("/").split("/")
+        if path == "/server/about":
+            return self.send_json({"version": "v3.2.2", "build": "mock", "licensed": False})
         if path == "/users/me":
             return self.send_json({"id": self.library.user_id, "email": self.email, "name": "Demo User",
                                    "profileImagePath": "profile.jpg"})
@@ -1082,6 +1101,9 @@ def main():
     parser.add_argument("--port", type=int, default=2283)
     parser.add_argument("--email", default="demo@example.com")
     parser.add_argument("--password", default="password")
+    parser.add_argument("--api-key", default="demo-api-key", help="API key accepted via x-api-key header")
+    parser.add_argument("--require-header", action="append", default=[], metavar="NAME:VALUE",
+                        help="require a custom HTTP header on every /api/* request (repeatable)")
     parser.add_argument("--assets", type=int, default=800, help="how many photos and videos to make up")
     parser.add_argument("--years", type=int, default=3, help="how far back the library goes")
     parser.add_argument("--seed", type=int, default=42, help="same seed, same library")
@@ -1098,10 +1120,19 @@ def main():
     if args.photos and not read_photos(args.photos)[0]:
         parser.error(f"no photos ({', '.join(sorted(PHOTO_TYPES))}) in {args.photos}")
 
+    parsed_headers = []
+    for raw_header in args.require_header:
+        if ":" not in raw_header:
+            parser.error(f"--require-header must be NAME:VALUE, got {raw_header!r}")
+        hname, hval = raw_header.split(":", 1)
+        parsed_headers.append((hname.strip(), hval.strip()))
+
     args.cache_dir.mkdir(parents=True, exist_ok=True)
     Handler.library = Library(args.assets, args.seed, args.years, args.photos)
     Handler.email = args.email
     Handler.password = args.password
+    Handler.api_key = args.api_key
+    Handler.required_headers = parsed_headers
     Handler.delay = args.delay_ms / 1000
     Handler.legacy_durations = args.legacy_durations
     Handler.legacy_albums = args.legacy_albums
@@ -1110,7 +1141,7 @@ def main():
     library = Handler.library
     months = len({asset["local"].strftime("%Y-%m") for asset in library.assets})
     print(f"Mock Immich server on http://0.0.0.0:{args.port} (emulator: http://10.0.2.2:{args.port})")
-    print(f"Login: {args.email} / {args.password}")
+    print(f"Login: {args.email} / {args.password}  |  API key: {args.api_key}")
     videos = sum(asset["is_video"] for asset in library.assets)
     print(f"Library: {len(library.assets)} assets ({videos} videos) over {months} months and "
           f"{len(library.albums)} albums, images and videos cached in {args.cache_dir}", flush=True)

@@ -3,8 +3,10 @@ package com.jagapathi.immichtv.ui.settings
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jagapathi.immichtv.BuildConfig
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.AppTheme
+import com.jagapathi.immichtv.data.MediaCacheManager
 import com.jagapathi.immichtv.data.PhotoQuality
 import com.jagapathi.immichtv.data.PinVerificationResult
 import com.jagapathi.immichtv.data.PreferenceRepository
@@ -13,7 +15,15 @@ import com.jagapathi.immichtv.data.ScreensaverPreferences
 import com.jagapathi.immichtv.data.ScreensaverSource
 import com.jagapathi.immichtv.data.SlideshowPreferences
 import com.jagapathi.immichtv.data.ViewerPreferences
+import com.jagapathi.immichtv.model.CustomHeader
+import com.jagapathi.immichtv.model.ImmichCredentials
 import com.jagapathi.immichtv.model.UserProfile
+import com.jagapathi.immichtv.network.ConnectionDiagnosticsResult
+import com.jagapathi.immichtv.network.CustomHeaderError
+import com.jagapathi.immichtv.network.ServerDiagnosticsRunner
+import com.jagapathi.immichtv.network.UpdateCheckResult
+import com.jagapathi.immichtv.network.UpdateChecker
+import com.jagapathi.immichtv.network.validateCustomHeader
 import com.jagapathi.immichtv.screensaver.ScreensaverFeedLoader
 import com.jagapathi.immichtv.screensaver.ScreensaverFeedResult
 import com.jagapathi.immichtv.screensaver.ScreensaverUiState
@@ -46,11 +56,26 @@ sealed interface SettingsPinDialog {
     ) : SettingsPinDialog
 }
 
+sealed interface DiagnosticsUiState {
+    data object Idle : DiagnosticsUiState
+    data object Testing : DiagnosticsUiState
+    data class Completed(val result: ConnectionDiagnosticsResult) : DiagnosticsUiState
+}
+
+sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data class Completed(val result: UpdateCheckResult) : UpdateUiState
+}
+
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val repository: PreferenceRepository,
     private val sessionManager: ProfileSessionManager,
-    private val screensaverFeedLoader: ScreensaverFeedLoader
+    private val screensaverFeedLoader: ScreensaverFeedLoader,
+    private val mediaCacheManager: MediaCacheManager,
+    private val diagnosticsRunner: ServerDiagnosticsRunner,
+    private val updateChecker: UpdateChecker
 ) : ViewModel() {
 
     val currentTheme: StateFlow<AppTheme> = repository.theme
@@ -60,6 +85,9 @@ class SettingsViewModel @Inject constructor(
     val profiles: StateFlow<List<UserProfile>> = sessionManager.profiles
     val activeProfile: StateFlow<UserProfile?> = sessionManager.activeProfile
     val avatarVersions: StateFlow<Map<String, Long>> = sessionManager.avatarVersions
+
+    val appVersionName: String = BuildConfig.VERSION_NAME
+    val appVersionCode: Int = BuildConfig.VERSION_CODE
 
     private val _pinDialog = MutableStateFlow<SettingsPinDialog?>(null)
     val pinDialog: StateFlow<SettingsPinDialog?> = _pinDialog.asStateFlow()
@@ -73,8 +101,41 @@ class SettingsViewModel @Inject constructor(
     private val _screensaverPreview = MutableStateFlow<ScreensaverUiState?>(null)
     internal val screensaverPreview: StateFlow<ScreensaverUiState?> = _screensaverPreview.asStateFlow()
 
+    private val _diagnosticsState = MutableStateFlow<DiagnosticsUiState>(DiagnosticsUiState.Idle)
+    val diagnosticsState: StateFlow<DiagnosticsUiState> = _diagnosticsState.asStateFlow()
+
+    private val _cacheSizeBytes = MutableStateFlow<Long?>(null)
+    val cacheSizeBytes: StateFlow<Long?> = _cacheSizeBytes.asStateFlow()
+
+    private val _isClearingCache = MutableStateFlow(false)
+    val isClearingCache: StateFlow<Boolean> = _isClearingCache.asStateFlow()
+
+    private val _cacheStatusRes = MutableStateFlow<Int?>(null)
+    val cacheStatusRes: StateFlow<Int?> = _cacheStatusRes.asStateFlow()
+
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
     private var previewJob: Job? = null
+    private var diagnosticsJob: Job? = null
+    private var cacheSizeJob: Job? = null
+    private var updateJob: Job? = null
+    private var lastDiagnosticsCredentials: ImmichCredentials? = activeProfile.value?.credentials
     private var errorCounter = 0
+
+    init {
+        viewModelScope.launch {
+            activeProfile.collect { profile ->
+                val nextCreds = profile?.credentials
+                if (nextCreds != lastDiagnosticsCredentials) {
+                    lastDiagnosticsCredentials = nextCreds
+                    diagnosticsJob?.cancel()
+                    diagnosticsJob = null
+                    _diagnosticsState.value = DiagnosticsUiState.Idle
+                }
+            }
+        }
+    }
 
     fun avatarFile(profileId: String): File? = sessionManager.avatarFile(profileId)
 
@@ -234,6 +295,100 @@ class SettingsViewModel @Inject constructor(
         previewJob?.cancel()
         previewJob = null
         _screensaverPreview.value = null
+    }
+
+    fun addActiveProfileCustomHeader(name: String, value: String): CustomHeaderError? {
+        val profile = activeProfile.value ?: return CustomHeaderError.EmptyName
+        val existing = profile.credentials.customHeaders
+        val error = validateCustomHeader(name, value, existing.map { it.name })
+        if (error != null) return error
+        val entry = CustomHeader(name = name.trim(), value = value.trim())
+        savePreference("custom headers") {
+            val updated = sessionManager.updateCustomHeaders(profile.id) { current ->
+                if (validateCustomHeader(entry.name, entry.value, current.map { it.name }) == null) {
+                    current + entry
+                } else {
+                    current
+                }
+            }
+            if (updated) {
+                _pinStatusRes.value = R.string.custom_headers_saved
+            }
+        }
+        return null
+    }
+
+    fun removeActiveProfileCustomHeader(name: String) {
+        val profile = activeProfile.value ?: return
+        savePreference("custom headers") {
+            val updated = sessionManager.updateCustomHeaders(profile.id) { current ->
+                current.filterNot { it.name.equals(name, ignoreCase = true) }
+            }
+            if (updated) {
+                _pinStatusRes.value = R.string.custom_headers_saved
+            }
+        }
+    }
+
+    fun runConnectionDiagnostics() {
+        if (_diagnosticsState.value is DiagnosticsUiState.Testing) return
+        val profile = activeProfile.value ?: return
+        val expectedCredentials = profile.credentials
+        diagnosticsJob?.cancel()
+        _diagnosticsState.value = DiagnosticsUiState.Testing
+        diagnosticsJob = viewModelScope.launch {
+            val result = diagnosticsRunner.run(profile)
+            if (activeProfile.value?.credentials == expectedCredentials) {
+                _diagnosticsState.value = DiagnosticsUiState.Completed(result)
+            }
+        }
+    }
+
+    fun refreshCacheSize() {
+        if (_isClearingCache.value) return
+        cacheSizeJob?.cancel()
+        cacheSizeJob = viewModelScope.launch {
+            try {
+                val size = mediaCacheManager.diskCacheSizeBytes()
+                if (!_isClearingCache.value) {
+                    _cacheSizeBytes.value = size
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't read cache size", e)
+            }
+        }
+    }
+
+    fun clearPhotoCache() {
+        if (!_isClearingCache.compareAndSet(expect = false, update = true)) return
+        cacheSizeJob?.cancel()
+        cacheSizeJob = null
+        _cacheStatusRes.value = null
+        viewModelScope.launch {
+            try {
+                mediaCacheManager.clearCaches()
+                _cacheSizeBytes.value = mediaCacheManager.diskCacheSizeBytes()
+                _cacheStatusRes.value = R.string.settings_cache_cleared
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't clear photo cache", e)
+            } finally {
+                _isClearingCache.value = false
+            }
+        }
+    }
+
+    fun checkForUpdates() {
+        if (_updateState.value is UpdateUiState.Checking) return
+        updateJob?.cancel()
+        _updateState.value = UpdateUiState.Checking
+        updateJob = viewModelScope.launch {
+            val result = updateChecker.checkForUpdate(appVersionName)
+            _updateState.value = UpdateUiState.Completed(result)
+        }
     }
 
     fun onSetPinClick() {

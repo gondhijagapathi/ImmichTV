@@ -1,10 +1,14 @@
 package com.jagapathi.immichtv.data
 
 import android.util.Log
+import com.jagapathi.immichtv.model.AuthMethod
+import com.jagapathi.immichtv.model.CustomHeader
 import com.jagapathi.immichtv.model.ImmichCredentials
+import com.jagapathi.immichtv.model.ImmichUserDto
 import com.jagapathi.immichtv.model.ProfilePin
 import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.network.ImmichApiService
+import com.jagapathi.immichtv.network.sanitizeCustomHeaders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -46,34 +50,89 @@ class ProfileSessionManager(
     fun avatarFile(profileId: String): File? = avatarStore.existingFileFor(profileId)
 
     /**
-     * Signs in and activates the profile. If [resetPinProfileId] is supplied, the authenticated
-     * account must match that profile; its PIN is then cleared instead of preserved.
+     * Signs in with email and password and activates the profile. If [resetPinProfileId] is
+     * supplied, the authenticated account must match that profile; its PIN is then cleared instead
+     * of preserved.
      */
     suspend fun signIn(
         serverUrl: String,
         email: String,
         password: String,
+        customHeaders: List<CustomHeader> = emptyList(),
         resetPinProfileId: String? = null
     ): UserProfile {
+        val sanitizedHeaders = sanitizeCustomHeaders(customHeaders)
         val expectedResetProfile = resetPinProfileId?.let { repository.findProfile(it) }
-        val session = apiService.login(serverUrl, email, password)
+        val session = apiService.login(serverUrl, email, password, sanitizedHeaders)
+        val credentials = ImmichCredentials(
+            serverUrl = serverUrl,
+            accessToken = session.accessToken,
+            authMethod = AuthMethod.SessionToken,
+            customHeaders = sanitizedHeaders
+        )
         val user = try {
-            apiService.getUserMe(serverUrl, session.accessToken)
+            apiService.getUserMe(credentials = credentials)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            revokeBestEffort(ImmichCredentials(serverUrl, session.accessToken))
+            revokeBestEffort(credentials)
             throw e
         }
 
+        return completeSignIn(
+            credentials = credentials,
+            user = user,
+            fallbackEmail = email,
+            resetPinProfileId = resetPinProfileId,
+            expectedResetProfile = expectedResetProfile
+        )
+    }
+
+    /**
+     * Signs in with an Immich API key (sent via `x-api-key`) and activates the profile. Useful for
+     * OIDC/SSO servers with password login disabled or scoped read-only API keys.
+     */
+    suspend fun signInWithApiKey(
+        serverUrl: String,
+        apiKey: String,
+        customHeaders: List<CustomHeader> = emptyList(),
+        resetPinProfileId: String? = null
+    ): UserProfile {
+        val sanitizedHeaders = sanitizeCustomHeaders(customHeaders)
+        val expectedResetProfile = resetPinProfileId?.let { repository.findProfile(it) }
+        val credentials = ImmichCredentials(
+            serverUrl = serverUrl,
+            accessToken = apiKey,
+            authMethod = AuthMethod.ApiKey,
+            customHeaders = sanitizedHeaders
+        )
+        val user = apiService.getUserMe(credentials = credentials)
+
+        return completeSignIn(
+            credentials = credentials,
+            user = user,
+            fallbackEmail = null,
+            resetPinProfileId = resetPinProfileId,
+            expectedResetProfile = expectedResetProfile
+        )
+    }
+
+    private suspend fun completeSignIn(
+        credentials: ImmichCredentials,
+        user: ImmichUserDto,
+        fallbackEmail: String?,
+        resetPinProfileId: String?,
+        expectedResetProfile: UserProfile?
+    ): UserProfile {
+        val serverUrl = credentials.serverUrl
         if (resetPinProfileId != null) {
             val matchesExpected = expectedResetProfile != null && (
                 expectedResetProfile.matchesAccount(serverUrl, user.id) ||
                     expectedResetProfile.id == UserProfile.idFor(serverUrl, user.id)
                 )
             if (!matchesExpected) {
-                revokeBestEffort(ImmichCredentials(serverUrl, session.accessToken))
-                throw WrongResetAccountException(expectedResetProfile?.name ?: email)
+                revokeBestEffort(credentials)
+                throw WrongResetAccountException(expectedResetProfile?.name ?: fallbackEmail.orEmpty())
             }
         }
 
@@ -82,8 +141,8 @@ class ProfileSessionManager(
             name = user.name?.ifBlank { null } ?: user.email?.ifBlank { null } ?: DEFAULT_USER_NAME,
             profilePictureUrl = user.profileImagePath?.takeIf { it.isNotBlank() }
                 ?.let { apiService.getProfileImageUrl(user.id, serverUrl, user.profileChangedAt) },
-            credentials = ImmichCredentials(serverUrl, session.accessToken),
-            email = user.email?.ifBlank { null } ?: email,
+            credentials = credentials,
+            email = user.email?.ifBlank { null } ?: fallbackEmail,
             userId = user.id
         )
 
@@ -106,7 +165,10 @@ class ProfileSessionManager(
             clearCachesSafely()
         }
 
-        if (replaced != null && replaced.credentials.accessToken != session.accessToken) {
+        if (replaced != null &&
+            replaced.credentials.authMethod == AuthMethod.SessionToken &&
+            (credentials.authMethod != AuthMethod.SessionToken || replaced.credentials.accessToken != credentials.accessToken)
+        ) {
             revokeBestEffort(replaced.credentials)
         }
 
@@ -114,6 +176,16 @@ class ProfileSessionManager(
         syncAvatar(saved, forceDownload = replaced?.profilePictureUrl != saved.profilePictureUrl)
         return saved
     }
+
+    /** Updates the custom HTTP headers attached to requests for [profileId]. */
+    suspend fun updateCustomHeaders(profileId: String, customHeaders: List<CustomHeader>): Boolean =
+        repository.updateProfileCustomHeaders(profileId, customHeaders)
+
+    /** Atomically transforms the custom HTTP headers attached to requests for [profileId]. */
+    suspend fun updateCustomHeaders(
+        profileId: String,
+        transform: (List<CustomHeader>) -> List<CustomHeader>
+    ): Boolean = repository.updateProfileCustomHeaders(profileId, transform)
 
     /** Activates [profileId], clearing cached media if switching from a different profile. */
     suspend fun switchToProfile(profileId: String): Boolean {
@@ -129,8 +201,8 @@ class ProfileSessionManager(
 
     /**
      * Removes [profileId] locally, deletes its cached avatar, clears media caches if it was the
-     * active profile, and best-effort revokes its session on the server. Returns true if other
-     * profiles remain.
+     * active profile, and best-effort revokes its session on the server (for session-token logins).
+     * Returns true if other profiles remain.
      */
     suspend fun signOutProfile(profileId: String): Boolean {
         val profile = repository.findProfile(profileId)
@@ -194,7 +266,7 @@ class ProfileSessionManager(
         val profile = repository.findProfile(profileId) ?: return
         val user = try {
             withTimeoutOrNull(REFRESH_TIMEOUT_MILLIS) {
-                apiService.getUserMe(profile.credentials.serverUrl, profile.credentials.accessToken)
+                apiService.getUserMe(credentials = profile.credentials)
             } ?: return
         } catch (e: CancellationException) {
             throw e
@@ -230,7 +302,7 @@ class ProfileSessionManager(
         if (!forceDownload && avatarStore.hasFile(profile.id)) return
         try {
             val bytes = withTimeoutOrNull(AVATAR_TIMEOUT_MILLIS) {
-                apiService.downloadProfileImage(url, profile.credentials.serverUrl, profile.credentials.accessToken)
+                apiService.downloadProfileImage(url, profile.credentials)
             }
             if (bytes != null && bytes.isNotEmpty()) {
                 val current = repository.findProfile(profile.id)
@@ -249,9 +321,11 @@ class ProfileSessionManager(
     }
 
     private suspend fun revokeBestEffort(credentials: ImmichCredentials) {
+        // API keys are managed in Immich Account Settings and cannot be revoked via /auth/logout.
+        if (credentials.authMethod != AuthMethod.SessionToken) return
         try {
             withTimeoutOrNull(LOGOUT_TIMEOUT_MILLIS) {
-                apiService.logout(credentials.serverUrl, credentials.accessToken)
+                apiService.logout(credentials = credentials)
             }
         } catch (e: CancellationException) {
             throw e

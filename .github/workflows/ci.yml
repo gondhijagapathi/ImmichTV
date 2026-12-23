@@ -25,5 +25,5 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Test, lint, and build debug and release APKs
-        run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease
+      - name: Test, lint, and build debug, release, and baselineprofile APKs
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease :baselineprofile:assemble

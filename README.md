@@ -34,22 +34,37 @@ CC0 photos from <a href="https://stocksnap.io">StockSnap</a>.</sub>
 
 ## Features
 
-- **Timeline** – your whole library, newest first, grouped by day, including partner-shared
-  photos and stack covers, just like the Photos tab in the Immich apps.
+- **Timeline & Memories** – your whole library, newest first, grouped by day, including
+  partner-shared photos and stack covers, plus an "On This Day" **Memories** strip at the top of
+  Home.
 - **Timeline scrubber** – a rail on the right with a label per year. Step through months with Up
   and Down and jump years into the past in a couple of presses.
-- **Full-screen viewer** – flick through photos with Left and Right. The date, time and place of
-  each one fade in and out of the way.
+- **Favorites** – a dedicated tab for your favorited photos and videos.
+- **Smart Search & Places** – CLIP/ML semantic search (with optional TV voice input when supported
+  by the device) alongside a **Places** grid grouped by city.
+- **Full-screen viewer** – optional **4K / fullsize** display with automatic preview fallback,
+  **Live Photo** motion playback, **Stack** filmstrip browsing, and a translucent **EXIF / camera /
+  location / people** details drawer.
+- **Slideshow mode** – full-screen couch slideshow with smooth crossfades, gentle Ken Burns zoom
+  motion, configurable intervals, shuffle, video-end auto-advance, and optional date/clock overlays.
+- **Android TV Screensaver (`DreamService`)** – opt-in ambient screensaver displaying Favorites,
+  Recent, or All library photos with OLED pixel-shift protection and strict PIN-lock privacy
+  controls.
 - **Video playback** – plays the copy Immich transcoded for streaming, with seeking, play/pause,
   and support for the remote's media keys.
-- **Albums** – your own albums and ones shared with you, grouped by year, each opening to its own
-  timeline in the order chosen for it in Immich.
-- **People** – everyone you've named in Immich, favorites first, each with a page of their photos.
+- **Albums & People** – your own and shared albums grouped by year, plus everyone you've named in
+  Immich (favorites first) with dedicated photo pages.
 - **Instant placeholders** – tiles show Immich's ThumbHash blur until the real thumbnail arrives.
+- **Flexible sign-in & onboarding** – sign in with **Email & Password** or an **Immich API key**
+  (great for OIDC/SSO servers or scoped read-only access), configure **custom HTTP headers** for
+  reverse proxies (e.g. Cloudflare Access), auto-discover LAN servers via **mDNS**, or scan a
+  local **QR code** to enter credentials from your phone browser.
 - **Multiple profiles** – sign in with more than one Immich account (on the same server or
   different servers), pick a profile on launch, and optionally protect any profile with a local
   4-digit PIN.
-- **Light and dark themes**, or follow the system.
+- **Diagnostics, cache & updates** – test server reachability/latency/version, inspect and clear
+  local photo caches, check for new GitHub releases on demand, and choose Light, Dark, or System
+  themes.
 
 ## Requirements
 
@@ -57,7 +72,8 @@ CC0 photos from <a href="https://stocksnap.io">StockSnap</a>.</sub>
 - An **Immich server** the TV can reach. The app targets the Immich v4 API and falls back
   gracefully on older servers where the API differed (video durations, album listing, people
   paging).
-- An **Immich account** with password login enabled on the server.
+- An **Immich account** using either **email & password** login or an **Immich API key** (for
+  OIDC/SSO servers or scoped read-only access).
 
 ## Install
 
@@ -75,8 +91,8 @@ and sideload it onto the TV, in either of these ways:
   adb install ImmichTV-2.1.apk
   ```
 
-To update, install a newer release the same way. You stay logged in (except when upgrading from
-v1.0, which used API keys and will ask you to sign in once with your email and password).
+To update, install a newer release the same way (or check **Settings → Server & About → Check for
+updates** to get a QR code for the latest release page). You stay logged in across upgrades.
 
 Release APKs are signed with a certificate whose SHA-256 fingerprint is
 `36:1D:B8:DB:9E:61:B3:8E:87:12:9B:52:FA:DF:18:C4:DF:54:B9:80:FB:BD:9E:B0:77:3F:BA:26:8E:B9:C9:C0`.
@@ -85,56 +101,73 @@ To build it yourself instead, see [Development](#development).
 
 ## Logging in
 
-Open ImmichTV and enter your **Server URL**, **Email**, and **Password** (tip: Android TV's
-Google TV phone remote lets you type from your phone).
+Open ImmichTV and choose any of these ways to connect:
 
-The server URL must include the scheme, e.g. `https://photos.example.com` or
-`http://192.168.1.10:2283`.
+- **Sign in from your phone (QR):** select **Sign in from phone** to start a temporary local Wi-Fi
+  pairing page on the TV. Scan the QR code (or open the shown LAN URL + 6-digit code) on your phone
+  to type your server URL, email/password or API key, and any custom HTTP headers comfortably from
+  your phone keyboard.
+- **Find on LAN:** select **Find on LAN** to discover local Immich instances advertised over mDNS.
+- **Email & Password or API Key:** enter your **Server URL** (including `https://` or `http://`,
+  e.g. `https://photos.example.com` or `http://192.168.1.10:2283`) and either your email & password
+  or an **Immich API key** created under **Account Settings → API Keys** in the Immich web app.
+- **Custom HTTP headers:** if your server sits behind a reverse proxy such as Cloudflare Access
+  (`CF-Access-Client-Id` / `CF-Access-Client-Secret`), select **Custom HTTP headers** before signing
+  in (or edit them later in **Settings → Profile**).
 
-Your password is sent only once to `POST /api/auth/login` and is never saved on the TV. ImmichTV
-stores only the returned session token. To add or switch profiles, or to sign out, select your
-profile picture in the top right. Signing out revokes only that profile's session on the server and
-clears cached photos locally; when other profiles remain, ImmichTV returns to the profile picker.
-When two or more profiles are signed in (or a single profile has a PIN), the profile picker opens on
-launch. You can set, change, or remove a local 4-digit PIN from **Settings → Profile** or from
-**Manage profiles** on the picker (and reset a forgotten PIN by signing in again with your Immich
-email and password). You can also revoke the TV's session at any time from the Immich web app under
-**Account Settings → Authorized Devices**.
+When signing in with email & password, your password is sent only once to `POST /api/auth/login`
+and is never saved on the TV; ImmichTV stores only the returned session token. To add or switch
+profiles, or to sign out, select your profile picture in the top right. Signing out deletes local
+credentials and clears cached photos; session-token profiles are also revoked on the server, while
+API keys can be revoked at any time under **Account Settings → API Keys**. When two or more
+profiles are signed in (or a single profile has a PIN), the profile picker opens on launch. You can
+set, change, or remove a local 4-digit PIN from **Settings → Profile** or from **Manage profiles**
+on the picker (and reset a forgotten PIN by signing in again as the same Immich user).
 
 ## Remote controls
 
 | Where | Key | What it does |
 |---|---|---|
-| Timeline | D-pad | Move between photos |
+| Timeline & Favorites | D-pad | Move between photos (Up from the top row enters Memories on Home) |
 | | OK | Open the photo or video |
 | | Right, past the last column | Focus the timeline scrubber |
 | | Back | Jump back to the newest photos |
 | Scrubber | Up / Down | Step through months; the grid follows |
 | | OK or Left | Go to the chosen month |
-| Photo | Left / Right | Previous / next |
-| | OK, Up or Down | Show or hide the details |
+| Photo viewer | Left / Right | Previous / next photo |
+| | OK, Up or Down | Show or hide the details overlay and action bar (Live Photo, Stack, Slideshow, EXIF Drawer) |
+| | Back | Close the drawer / stack strip / slideshow, or exit viewer |
+| Slideshow | OK / Play-Pause | Pause or resume slideshow |
+| | Left / Right | Previous / next slide |
+| | Up / Down | Show controls (interval, shuffle, stop) |
 | Video | Left / Right | Seek 10 seconds back / forward |
 | | OK | Play or pause |
 | | Up | Show or hide the details |
-| | Down | Move to the on-screen controls (previous, play/pause, next) |
+| | Down | Move to the on-screen controls (previous, play/pause, next, stack, slideshow, details) |
 | | Media keys | Play, pause, rewind, fast-forward, previous, next |
-| Albums, People | Back | Return to Home |
+| Albums, People, Search | Back | Return to Home |
 
 ## Privacy and security
 
-- The app talks **only to your Immich server**. There are no analytics, ads or third-party
-  services.
-- Your server URLs, session tokens, and optional profile PIN hashes (salted PBKDF2-HMAC-SHA256) are
-  stored encrypted with AES-256-GCM, using a key held in the Android Keystore that can't leave the
-  device. Signed-in profile avatars are cached in app-private storage so the picker can display them
-  before a profile is unlocked. Both are excluded from cloud backups and device transfers. Your
-  password is never stored; switching profiles or signing out clears the local photo cache, and
-  signing out revokes the session on the server and deletes that profile's cached avatar.
-- Because login creates a standard Immich session token rather than a scoped API key, the token has
-  your account's permissions on the server even though ImmichTV itself never performs write calls.
-  Prefer `https://` whenever the server is reached over the internet.
-- Plain `http://` servers are allowed, since many home servers are LAN-only, and certificate
-  authorities you've installed on the TV are trusted, so self-signed setups work.
+- **Your server only (plus opt-in update checks):** ImmichTV talks only to your configured Immich
+  server — there are no analytics, ads, or telemetry. Checking for app updates under **Settings →
+  Server & About** is strictly manual and makes a single unauthenticated request to the public
+  GitHub Releases API only when you ask for it.
+- **Encrypted local storage:** server URLs, session tokens, API keys, custom HTTP headers, and
+  optional profile PIN hashes (salted PBKDF2-HMAC-SHA256) are stored encrypted with AES-256-GCM
+  using a key held in the Android Keystore that cannot leave the device. Both settings and cached
+  profile avatars are excluded from cloud backups and device transfers.
+- **Origin-scoped headers:** `Authorization`, `x-api-key`, and custom proxy headers are sent only
+  to the exact scheme/host/port of the active profile's server and are stripped automatically on
+  cross-origin redirects.
+- **PIN-safe TV screensaver:** the Android TV screensaver is disabled by default, requires explicit
+  per-profile opt-in, uses an isolated memory-only image cache, and refuses to show photos from a
+  PIN-locked profile unless you explicitly opt in for that profile.
+- **Local-only QR phone pairing:** phone pairing runs strictly on your home LAN with a 192-bit
+  one-time token (or rate-limited 6-digit code) and a 5-minute timeout — credentials never pass
+  through any third-party relay.
+- Plain `http://` servers are allowed for LAN-only setups, and user-installed CA certificates on
+  the TV are trusted. Prefer `https://` whenever the server is reached over the internet.
 
 ## Development
 
@@ -149,31 +182,38 @@ email and password). You can also revoke the TV's session at any time from the I
 ```sh
 ./gradlew assembleDebug        # build the debug APK
 ./gradlew installDebug         # build and install on a connected TV or emulator
-./gradlew testDebugUnitTest    # run the unit tests
+./gradlew testDebugUnitTest    # run unit tests + Robolectric Compose D-pad UI tests
+./gradlew lintDebug            # run Android Lint
 ```
 
 A debug build and a release are signed with different keys, so Android won't install one over the
 other. Uninstall the one that's there first.
 
+### Baseline Profiles & startup benchmarks
+
+ImmichTV bundles a Baseline & Startup Profile under `app/src/main/baselineProfiles/` and uses
+`androidx.profileinstaller` so even sideloaded APKs benefit from AOT-compiled startup and scrolling
+paths. To regenerate profiles or measure cold startup on a connected Android TV device or emulator:
+
+```sh
+./gradlew :app:generateReleaseBaselineProfile
+./gradlew :baselineprofile:connectedBenchmarkReleaseAndroidTest
+```
+
 ### Trying it without an Immich server
 
 [`tools/mock-immich-server`](tools/mock-immich-server) is a stand-in server that makes up a
-library of photos, videos, albums and people and serves it through the parts of the Immich API the
-app uses. Every image is stamped with its date and number, which makes ordering and grouping easy
-to check.
+library of photos, videos, stacks, Live Photos, memories, albums, and people and serves it through
+the Immich API endpoints the app uses.
 
 ```sh
 python3 tools/mock-immich-server/mock_immich_server.py
 ```
 
 Then log in with `http://10.0.2.2:2283` from the Android TV emulator (or
-`http://<your computer's IP>:2283` from a real TV), email `demo@example.com`, and password
-`password`. See its
-[README](tools/mock-immich-server/README.md) for options such as library size, slow responses and
-emulating older Immich versions.
-
-For screenshots and demos it can show real photos instead, with `--photos <folder>`. The
-screenshots above were taken that way; the same README explains how to get the photos they use.
+`http://<your computer's IP>:2283` from a real TV), using email `demo@example.com` / password
+`password`, or API key `demo-api-key`. See its [README](tools/mock-immich-server/README.md) for
+options such as `--require-header`, `--photos <folder>`, slow responses, and legacy Immich modes.
 
 ### Making a release
 
@@ -189,32 +229,35 @@ immichtv.release.keyAlias=...
 Without them, `assembleRelease` makes an unsigned APK. With them:
 
 1. Raise `versionCode` and `versionName` in `app/build.gradle.kts`, and merge that.
-2. Build and publish, here for version 1.1:
+2. Build and publish, here for version 2.2:
 
    ```sh
    ./gradlew assembleRelease
-   cp app/build/outputs/apk/release/app-release.apk ImmichTV-1.1.apk
-   gh release create v1.1 ImmichTV-1.1.apk --generate-notes
+   cp app/build/outputs/apk/release/app-release.apk ImmichTV-2.2.apk
+   gh release create v2.2 ImmichTV-2.2.apk --generate-notes
    ```
 
 ### Project layout
 
 ```
 app/src/main/java/com/jagapathi/immichtv/
-├── data/         Encrypted settings storage (DataStore + Android Keystore)
-├── di/           Hilt modules: HTTP clients, image loader, video player
-├── model/        Immich API response types
-├── network/      Immich API client and authentication interceptor
+├── data/         Encrypted settings storage (DataStore + Keystore), session & cache managers
+├── di/           Hilt modules: HTTP clients, image loader, video player, discovery, pairing
+├── model/        Immich API DTOs, credentials, auth methods, and profiles
+├── network/      Immich API client, AuthInterceptor, custom headers, mDNS, QR pairing, diagnostics, updates
+├── screensaver/  PIN-safe Android TV DreamService screensaver & isolated feed loader
 ├── ui/
-│   ├── auth/       Login screen
-│   ├── main/       Tabs and top navigation bar
+│   ├── auth/       Sign-in screen (password, API key, custom headers, LAN discovery, QR pairing)
+│   ├── main/       Tabs (Home, Favorites, Albums, People, Search) and top navigation bar
 │   ├── profiles/   Profile picker and management screen
-│   ├── timeline/   Photo grid, scrubber, full-screen viewer, video controls
+│   ├── timeline/   Photo grid, Memories row, scrubber, 4K/Live/Stack/EXIF viewer, slideshow, video
 │   ├── albums/     Albums tab and album pages
 │   ├── people/     People tab and person pages
-│   ├── settings/   Settings
-│   └── components/ Shared TV focus and scrolling helpers
-└── util/         ThumbHash decoding and date serializers
+│   ├── search/     Smart search and Places / city grids
+│   ├── settings/   Appearance, Viewer & Slideshow, Screensaver, Profile, and Server & About
+│   └── components/ Shared TV focus, QR rendering, PIN dialogs, custom headers dialog
+└── util/         ThumbHash decoding, monotonic clock, and date serializers
+baselineprofile/  Macrobenchmark Baseline & Startup Profile generator and startup benchmarks
 tools/
 ├── mock-immich-server/   Fake Immich server for development and screenshots
 └── app-art/              Generates the launcher icon and TV banner from Immich's logo
@@ -229,7 +272,10 @@ tools/
 [Ktor](https://ktor.io) ·
 [Hilt](https://dagger.dev/hilt/) ·
 [DataStore](https://developer.android.com/topic/libraries/architecture/datastore) ·
-[kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)
+[kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) ·
+[ZXing](https://github.com/zxing/zxing) ·
+[ProfileInstaller & Baseline Profiles](https://developer.android.com/topic/performance/baselineprofiles/overview) ·
+[Robolectric](https://robolectric.org)
 
 ## Contributing
 
@@ -237,17 +283,17 @@ Bug reports, ideas and pull requests are welcome.
 
 - **Found a bug?** [Open an issue](https://github.com/gondhijagapathi/ImmichTV/issues) with your
   TV model, Android version, Immich server version, and what you did and saw.
-- **Sending a pull request?** Keep it to one change, add or update unit tests where the logic can
-  be tested off-device, and make sure `./gradlew testDebugUnitTest` passes. Please try the change
-  with a real remote or the emulator's D-pad: focus and scrolling behave very differently from
-  touch.
+- **Sending a pull request?** Keep it to one change, add or update unit and Robolectric UI tests
+  where the logic can be tested off-device, and make sure `./gradlew testDebugUnitTest lintDebug`
+  passes. Please try the change with a real remote or the emulator's D-pad: focus and scrolling
+  behave very differently from touch.
 - For anything large, open an issue first so we can agree on the approach.
 
 ## Acknowledgements
 
 - [Immich](https://github.com/immich-app/immich), the self-hosted photo and video platform this
   app is a client for. The launcher icon and TV banner are derived from Immich's logo.
-- [ThumbHash](https://evanw.github.io/thumbhash/) by Evan Wallace. The placeholder decoder is
+- [ThumbHash](https://github.com/evanw/thumbhash) by Evan Wallace. The placeholder decoder is
   ported from its MIT-licensed reference implementation.
 - [StockSnap](https://stocksnap.io) and its photographers, for the CC0 photos in the screenshots.
 

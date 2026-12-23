@@ -1,5 +1,7 @@
 package com.jagapathi.immichtv.network
 
+import com.jagapathi.immichtv.model.AuthMethod
+import com.jagapathi.immichtv.model.CustomHeader
 import com.jagapathi.immichtv.model.ImmichAlbumDto
 import com.jagapathi.immichtv.model.ImmichAssetDetailDto
 import com.jagapathi.immichtv.model.ImmichAssetDto
@@ -11,7 +13,10 @@ import com.jagapathi.immichtv.model.ImmichMetadataSearchRequestDto
 import com.jagapathi.immichtv.model.ImmichPeopleDto
 import com.jagapathi.immichtv.model.ImmichPersonResponseDto
 import com.jagapathi.immichtv.model.ImmichPersonStatisticsDto
+import com.jagapathi.immichtv.model.ImmichPingResponseDto
 import com.jagapathi.immichtv.model.ImmichSearchResponseDto
+import com.jagapathi.immichtv.model.ImmichServerAboutDto
+import com.jagapathi.immichtv.model.ImmichServerVersionDto
 import com.jagapathi.immichtv.model.ImmichSmartSearchRequestDto
 import com.jagapathi.immichtv.model.ImmichStackDto
 import com.jagapathi.immichtv.model.ImmichUserDto
@@ -59,47 +64,113 @@ class ImmichApiService(
 
     private fun requireCredentials(
         serverUrl: String? = null,
-        accessToken: String? = null
+        accessToken: String? = null,
+        credentials: ImmichCredentials? = null
     ): ImmichCredentials {
+        if (credentials != null) return credentials
         if (serverUrl != null && accessToken != null) return ImmichCredentials(serverUrl, accessToken)
-        // Snapshot serverUrl and accessToken together so a profile switch can't mix them.
+        // Snapshot serverUrl, token, authMethod, and customHeaders together so a profile switch can't mix them.
         val snapshot = config.credentials
+        if (serverUrl == null && accessToken == null && snapshot != null) return snapshot
         val url = serverUrl ?: snapshot?.serverUrl ?: throw IllegalStateException("Server URL not configured")
         val token = accessToken ?: snapshot?.accessToken ?: throw IllegalStateException("Access token not configured")
-        return ImmichCredentials(url, token)
+        return if (snapshot != null && url == snapshot.serverUrl && token == snapshot.accessToken) {
+            snapshot
+        } else {
+            ImmichCredentials(url, token)
+        }
     }
 
-    private fun HttpRequestBuilder.bearerAuth(token: String) {
-        header(HttpHeaders.Authorization, AuthInterceptor.bearer(token))
+    private fun HttpRequestBuilder.applyAuth(credentials: ImmichCredentials) {
+        when (credentials.authMethod) {
+            AuthMethod.SessionToken -> header(HttpHeaders.Authorization, AuthInterceptor.bearer(credentials.accessToken))
+            AuthMethod.ApiKey -> header(AuthInterceptor.API_KEY_HEADER, credentials.accessToken)
+        }
+        applyCustomHeaders(credentials.customHeaders)
+    }
+
+    private fun HttpRequestBuilder.applyCustomHeaders(customHeaders: List<CustomHeader>) {
+        val valid = sanitizeCustomHeaders(customHeaders)
+        if (valid.isEmpty()) return
+        val sensitiveNames = mutableSetOf<String>()
+        for (entry in valid) {
+            header(entry.name, entry.value)
+            sensitiveNames.add(entry.name)
+        }
+        attributes.put(SensitiveHeadersKey, sensitiveNames)
+    }
+
+    /** Public liveness check (`GET /api/server/ping`). Returns true when the server responds `"pong"`. */
+    suspend fun pingServer(
+        serverUrl: String,
+        customHeaders: List<CustomHeader> = emptyList()
+    ): Boolean = withContext(Dispatchers.IO) {
+        val dto: ImmichPingResponseDto = client.get(getFullUrl(serverUrl, "server/ping")) {
+            applyCustomHeaders(customHeaders)
+        }.body()
+        dto.res.equals("pong", ignoreCase = true)
+    }
+
+    /** Fetches the Immich server version (`GET /api/server/version`). */
+    suspend fun getServerVersion(
+        serverUrl: String,
+        customHeaders: List<CustomHeader> = emptyList()
+    ): ImmichServerVersionDto = withContext(Dispatchers.IO) {
+        client.get(getFullUrl(serverUrl, "server/version")) {
+            applyCustomHeaders(customHeaders)
+        }.body()
+    }
+
+    /** Fetches server build/version info (`GET /api/server/about`). */
+    suspend fun getServerAbout(credentials: ImmichCredentials? = null): ImmichServerAboutDto {
+        val creds = requireCredentials(credentials = credentials)
+        return withContext(Dispatchers.IO) {
+            client.get(getFullUrl(creds.serverUrl, "server/about")) {
+                applyAuth(creds)
+            }.body()
+        }
     }
 
     /** Signs in with email and password and returns a server session token. */
-    suspend fun login(serverUrl: String, email: String, password: String): ImmichLoginResponseDto =
-        withContext(Dispatchers.IO) {
-            client.post(getFullUrl(serverUrl, "auth/login")) {
-                contentType(ContentType.Application.Json)
-                // Shown under Account Settings -> Devices on the Immich server.
-                if (deviceModel.isNotBlank()) header("devicemodel", deviceModel)
-                header("devicetype", "Android TV")
-                setBody(ImmichLoginRequestDto(email, password))
-            }.body()
-        }
+    suspend fun login(
+        serverUrl: String,
+        email: String,
+        password: String,
+        customHeaders: List<CustomHeader> = emptyList()
+    ): ImmichLoginResponseDto = withContext(Dispatchers.IO) {
+        client.post(getFullUrl(serverUrl, "auth/login")) {
+            applyCustomHeaders(customHeaders)
+            contentType(ContentType.Application.Json)
+            // Shown under Account Settings -> Devices on the Immich server.
+            if (deviceModel.isNotBlank()) header("devicemodel", deviceModel)
+            header("devicetype", "Android TV")
+            setBody(ImmichLoginRequestDto(email, password))
+        }.body()
+    }
 
     /** Revokes the current session on the server. */
-    suspend fun logout(serverUrl: String? = null, accessToken: String? = null) {
-        val creds = requireCredentials(serverUrl, accessToken)
+    suspend fun logout(
+        serverUrl: String? = null,
+        accessToken: String? = null,
+        credentials: ImmichCredentials? = null
+    ) {
+        val creds = requireCredentials(serverUrl, accessToken, credentials)
         withContext(Dispatchers.IO) {
             client.post(getFullUrl(creds.serverUrl, "auth/logout")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
             }
         }
     }
 
-    suspend fun getUserMe(serverUrl: String? = null, accessToken: String? = null): ImmichUserDto {
-        val creds = requireCredentials(serverUrl, accessToken)
+    suspend fun getUserMe(
+        serverUrl: String? = null,
+        accessToken: String? = null,
+        credentials: ImmichCredentials? = null
+    ): ImmichUserDto {
+        val creds = requireCredentials(serverUrl, accessToken, credentials)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "users/me")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
             }.body()
         }
     }
@@ -115,24 +186,34 @@ class ImmichApiService(
     }
 
     /**
-     * Downloads a profile image using explicit credentials, refusing to attach the token unless
-     * [profileImageUrl] shares the same origin as [serverUrl] and skipping responses larger than
-     * [maxBytes].
+     * Downloads a profile image using explicit credentials, refusing to attach auth or custom
+     * headers unless [profileImageUrl] shares the same origin as [serverUrl] and skipping responses
+     * larger than [maxBytes].
      */
     suspend fun downloadProfileImage(
         profileImageUrl: String,
         serverUrl: String,
         accessToken: String,
         maxBytes: Int = MAX_PROFILE_IMAGE_BYTES
+    ): ByteArray? = downloadProfileImage(
+        profileImageUrl = profileImageUrl,
+        credentials = ImmichCredentials(serverUrl, accessToken),
+        maxBytes = maxBytes
+    )
+
+    suspend fun downloadProfileImage(
+        profileImageUrl: String,
+        credentials: ImmichCredentials,
+        maxBytes: Int = MAX_PROFILE_IMAGE_BYTES
     ): ByteArray? {
         if (maxBytes <= 0) return null
         val target = runCatching { Url(profileImageUrl) }.getOrNull() ?: return null
-        val origin = runCatching { Url(serverUrl.trim()) }.getOrNull() ?: return null
+        val origin = runCatching { Url(credentials.serverUrl.trim()) }.getOrNull() ?: return null
         if (!target.hasSameOrigin(origin)) return null
         val limit = maxBytes.toLong() + 1L
         return withContext(Dispatchers.IO) {
             client.prepareGet(profileImageUrl) {
-                bearerAuth(accessToken)
+                applyAuth(credentials)
             }.execute { response ->
                 val declaredLength = response.contentLength()
                 if (declaredLength != null && declaredLength > maxBytes) return@execute null
@@ -145,12 +226,13 @@ class ImmichApiService(
     suspend fun getAlbums(
         shared: Boolean? = null,
         serverUrl: String? = null,
-        accessToken: String? = null
+        accessToken: String? = null,
+        credentials: ImmichCredentials? = null
     ): List<ImmichAlbumDto> {
-        val creds = requireCredentials(serverUrl, accessToken)
+        val creds = requireCredentials(serverUrl, accessToken, credentials)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "albums")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
                 parameter("shared", shared)
             }.body()
         }
@@ -164,8 +246,8 @@ class ImmichApiService(
     suspend fun getAllAlbums(): List<ImmichAlbumDto> {
         val creds = requireCredentials()
         return coroutineScope {
-            val owned = async { getAlbums(serverUrl = creds.serverUrl, accessToken = creds.accessToken) }
-            val shared = async { getAlbums(shared = true, serverUrl = creds.serverUrl, accessToken = creds.accessToken) }
+            val owned = async { getAlbums(credentials = creds) }
+            val shared = async { getAlbums(shared = true, credentials = creds) }
             (owned.await() + shared.await()).distinctBy { it.id }
         }
     }
@@ -174,7 +256,7 @@ class ImmichApiService(
         val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "albums/$id")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
                 // Servers before Immich v3 send every asset in the album unless told not to.
                 parameter("withoutAssets", true)
             }.body()
@@ -185,12 +267,13 @@ class ImmichApiService(
         page: Int = 1,
         size: Int = PEOPLE_PAGE_SIZE,
         serverUrl: String? = null,
-        accessToken: String? = null
+        accessToken: String? = null,
+        credentials: ImmichCredentials? = null
     ): ImmichPeopleDto {
-        val creds = requireCredentials(serverUrl, accessToken)
+        val creds = requireCredentials(serverUrl, accessToken, credentials)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "people")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
                 parameter("page", page)
                 parameter("size", size)
             }.body()
@@ -204,7 +287,7 @@ class ImmichApiService(
         val seenIds = mutableSetOf<String>()
         var page = 1
         while (page <= MAX_PEOPLE_PAGES) {
-            val response = getPeople(page, serverUrl = creds.serverUrl, accessToken = creds.accessToken)
+            val response = getPeople(page, credentials = creds)
             var added = false
             for (person in response.people) {
                 if (seenIds.add(person.id)) {
@@ -224,7 +307,7 @@ class ImmichApiService(
         val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "people/$id")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
             }.body()
         }
     }
@@ -234,7 +317,7 @@ class ImmichApiService(
         val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "people/$id/statistics")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
             }.body()
         }
     }
@@ -257,12 +340,13 @@ class ImmichApiService(
     suspend fun getTimeBuckets(
         query: TimelineQuery,
         serverUrl: String? = null,
-        accessToken: String? = null
+        accessToken: String? = null,
+        credentials: ImmichCredentials? = null
     ): List<TimeBucketDto> {
-        val creds = requireCredentials(serverUrl, accessToken)
+        val creds = requireCredentials(serverUrl, accessToken, credentials)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "timeline/buckets")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
                 timelineFilters(query)
             }.body()
         }
@@ -273,12 +357,13 @@ class ImmichApiService(
         timeBucket: String,
         query: TimelineQuery,
         serverUrl: String? = null,
-        accessToken: String? = null
+        accessToken: String? = null,
+        credentials: ImmichCredentials? = null
     ): TimeBucketAssetsDto {
-        val creds = requireCredentials(serverUrl, accessToken)
+        val creds = requireCredentials(serverUrl, accessToken, credentials)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "timeline/bucket")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
                 timelineFilters(query)
                 // Buckets are listed as dates, but this endpoint documents a full timestamp.
                 parameter("timeBucket", if ('T' in timeBucket) timeBucket else "${timeBucket}T00:00:00.000Z")
@@ -301,7 +386,7 @@ class ImmichApiService(
         val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "assets/$id")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
             }.body()
         }
     }
@@ -311,7 +396,7 @@ class ImmichApiService(
         val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "stacks/$id")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
             }.body()
         }
     }
@@ -324,7 +409,7 @@ class ImmichApiService(
         val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "memories")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
                 parameter("for", forTime?.toString())
             }.body()
         }
@@ -335,7 +420,7 @@ class ImmichApiService(
         val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "search/cities")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
             }.body()
         }
     }
@@ -349,7 +434,7 @@ class ImmichApiService(
         val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
             client.post(getFullUrl(creds.serverUrl, "search/smart")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
                 contentType(ContentType.Application.Json)
                 setBody(
                     ImmichSmartSearchRequestDto(
@@ -377,7 +462,7 @@ class ImmichApiService(
         val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
             client.post(getFullUrl(creds.serverUrl, "search/metadata")) {
-                bearerAuth(creds.accessToken)
+                applyAuth(creds)
                 contentType(ContentType.Application.Json)
                 setBody(
                     ImmichMetadataSearchRequestDto(
@@ -427,6 +512,7 @@ class ImmichApiService(
         const val MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024
         private const val MAX_PEOPLE_PAGES = 100
         private val AuthOriginKey = AttributeKey<String>("ImmichAuthOrigin")
+        private val SensitiveHeadersKey = AttributeKey<Set<String>>("ImmichSensitiveHeaders")
 
         /** Normalizes a configured server URL once to its `/api` base without a trailing slash. */
         internal fun apiBaseUrl(serverUrl: String): String {
@@ -455,12 +541,16 @@ class ImmichApiService(
         }.installAuthRedirectGuard()
 
         /**
-         * Strips `Authorization` if a redirect sends a request to a different origin, as defense in
-         * depth alongside Ktor's redirect handling.
+         * Strips `Authorization`, `x-api-key`, and any attached custom headers if a redirect sends
+         * a request to a different origin, as defense in depth alongside Ktor's redirect handling.
          */
         internal fun HttpClient.installAuthRedirectGuard(): HttpClient = apply {
             sendPipeline.intercept(HttpSendPipeline.State) {
-                if (!context.headers.contains(HttpHeaders.Authorization)) return@intercept
+                val customNames = context.attributes.getOrNull(SensitiveHeadersKey).orEmpty()
+                val hasSensitive = context.headers.contains(HttpHeaders.Authorization) ||
+                    context.headers.contains(AuthInterceptor.API_KEY_HEADER) ||
+                    customNames.any { context.headers.contains(it) }
+                if (!hasSensitive) return@intercept
                 val port = context.url.port.takeIf { it != 0 } ?: context.url.protocol.defaultPort
                 val origin = "${context.url.protocol.name}://${context.url.host.lowercase()}:$port"
                 val original = context.attributes.getOrNull(AuthOriginKey)
@@ -468,6 +558,10 @@ class ImmichApiService(
                     context.attributes.put(AuthOriginKey, origin)
                 } else if (original != origin) {
                     context.headers.remove(HttpHeaders.Authorization)
+                    context.headers.remove(AuthInterceptor.API_KEY_HEADER)
+                    for (name in customNames) {
+                        context.headers.remove(name)
+                    }
                 }
             }
         }

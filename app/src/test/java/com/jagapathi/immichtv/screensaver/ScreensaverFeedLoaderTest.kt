@@ -265,4 +265,48 @@ class ScreensaverFeedLoaderTest {
             failingBucketsLoader.loadSlidesForProfile(p1, ScreensaverPreferences(), PhotoQuality.Preview)
         )
     }
+
+    @Test
+    fun `forwards x-api-key and custom headers on bucket requests for API key profiles`() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val apiKeyProfile = UserProfile(
+            id = "api-profile",
+            name = "SSO User",
+            profilePictureUrl = null,
+            credentials = ImmichCredentials(
+                serverUrl = "https://sso.immich.local",
+                accessToken = "api-key-secret",
+                authMethod = com.jagapathi.immichtv.model.AuthMethod.ApiKey,
+                customHeaders = listOf(
+                    com.jagapathi.immichtv.model.CustomHeader("CF-Access-Client-Id", "cid-99")
+                )
+            )
+        )
+        val loader = ScreensaverFeedLoader(apiWithHandler { request ->
+            requests += request
+            when (request.url.encodedPath) {
+                "/api/timeline/buckets" -> HttpStatusCode.OK to """[{"timeBucket":"2025-07-01","count":1}]"""
+                "/api/timeline/bucket" -> HttpStatusCode.OK to """{
+                    "id":["sso-photo"],
+                    "fileCreatedAt":["2025-07-02T10:00:00.000"],
+                    "localOffsetHours":[0.0],
+                    "isImage":[true],
+                    "isFavorite":[true]
+                }"""
+                else -> HttpStatusCode.NotFound to "{}"
+            }
+        })
+
+        val settings = AppSettings(
+            profiles = listOf(apiKeyProfile),
+            activeProfileId = apiKeyProfile.id,
+            screensaver = ScreensaverPreferences(enabled = true, profileId = apiKeyProfile.id)
+        )
+        val ready = loader.loadFeed(settings, Random(1)) as ScreensaverFeedResult.Ready
+        assertEquals(listOf("sso-photo"), ready.slides.map { it.asset.id })
+        assertEquals(2, requests.size)
+        assertTrue(requests.all { it.headers[com.jagapathi.immichtv.network.AuthInterceptor.API_KEY_HEADER] == "api-key-secret" })
+        assertTrue(requests.all { it.headers[HttpHeaders.Authorization] == null })
+        assertTrue(requests.all { it.headers["CF-Access-Client-Id"] == "cid-99" })
+    }
 }

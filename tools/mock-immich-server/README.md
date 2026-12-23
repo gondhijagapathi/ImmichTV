@@ -69,4 +69,6 @@ with another seed, sign out and log in again, since each seed makes a different 
 | `--port` | 2283 | |
 | `--email` | `demo@example.com` | |
 | `--password` | `password` | |
+| `--api-key` | `demo-api-key` | API key accepted via `x-api-key` header |
+| `--require-header` | none | Require `NAME:VALUE` on every `/api/*` request (repeatable, for testing custom proxy headers) |
 | `--cache-dir` | `~/.cache/mock-immich-server` | Where generated images and videos are kept |

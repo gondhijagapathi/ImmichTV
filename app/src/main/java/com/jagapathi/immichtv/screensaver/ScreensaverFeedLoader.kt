@@ -103,7 +103,7 @@ class ScreensaverFeedLoader @Inject constructor(
             ScreensaverSource.Recent, ScreensaverSource.All -> TimelineQuery.Library
         }
         val buckets = try {
-            apiService.getTimeBuckets(query, serverUrl = creds.serverUrl, accessToken = creds.accessToken)
+            apiService.getTimeBuckets(query, credentials = creds)
                 .filter { it.count > 0 }
         } catch (e: CancellationException) {
             throw e
@@ -127,8 +127,7 @@ class ScreensaverFeedLoader @Inject constructor(
                 apiService.getTimeBucket(
                     timeBucket = bucket.timeBucket,
                     query = query,
-                    serverUrl = creds.serverUrl,
-                    accessToken = creds.accessToken
+                    credentials = creds
                 ).toTimelineAssets()
             } catch (e: CancellationException) {
                 throw e
