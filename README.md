@@ -217,8 +217,28 @@ options such as `--require-header`, `--photos <folder>`, slow responses, and leg
 
 ### Making a release
 
-Release builds are signed with a key kept outside the repository. Gradle reads where it is from
-properties, e.g. in `~/.gradle/gradle.properties`:
+Release builds are signed with a key kept outside the repository.
+
+#### Automated releases via GitHub Actions (recommended)
+
+Configure these repository secrets under **Settings → Secrets and variables → Actions** (and keep
+a backup copy of the keystore and password in a password manager, since GitHub secrets are
+write-only):
+
+- `SIGNING_KEYSTORE_BASE64` — base64-encoded PKCS12 keystore (`base64 -w 0 release.keystore` on Linux or `base64 -i release.keystore | tr -d '\n'` on macOS)
+- `SIGNING_KEYSTORE_PASSWORD` — keystore password
+- `SIGNING_KEY_ALIAS` — key alias inside the keystore
+- `SIGNING_KEY_PASSWORD` — *(optional)* key password if different from `SIGNING_KEYSTORE_PASSWORD`
+
+1. Raise `versionCode` and `versionName` in `app/build.gradle.kts`, and merge to `main`.
+2. Push a matching tag (`git tag v3.0 && git push origin v3.0`) or trigger **Actions → Release →
+   Run workflow**. The workflow runs tests and lint, builds and signs `ImmichTV-<version>.apk`,
+   verifies the signature with `apksigner`, computes the APK and certificate SHA-256 digests, and
+   uploads the APK to the GitHub Release.
+
+#### Local signed build
+
+Gradle also reads local signing properties from `~/.gradle/gradle.properties`:
 
 ```properties
 immichtv.release.storeFile=/path/to/release.keystore
@@ -226,16 +246,14 @@ immichtv.release.storePassword=...
 immichtv.release.keyAlias=...
 ```
 
-Without them, `assembleRelease` makes an unsigned APK. With them:
+Without them (and without `IMMICHTV_RELEASE_*` environment variables), `assembleRelease` makes an
+unsigned APK. With them:
 
-1. Raise `versionCode` and `versionName` in `app/build.gradle.kts`, and merge that.
-2. Build and publish, here for version 2.2:
-
-   ```sh
-   ./gradlew assembleRelease
-   cp app/build/outputs/apk/release/app-release.apk ImmichTV-2.2.apk
-   gh release create v2.2 ImmichTV-2.2.apk --generate-notes
-   ```
+```sh
+./gradlew assembleRelease
+cp app/build/outputs/apk/release/app-release.apk ImmichTV-3.0.apk
+gh release create v3.0 ImmichTV-3.0.apk --generate-notes
+```
 
 ### Project layout
 

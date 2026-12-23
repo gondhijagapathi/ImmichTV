@@ -24,17 +24,29 @@ android {
 
     }
 
-    // The release key is kept out of the repository. It's named by Gradle properties, e.g. in
-    // ~/.gradle/gradle.properties. Without them the release build is left unsigned.
-    val releaseStoreFile = providers.gradleProperty("immichtv.release.storeFile").orNull
+    // The release key is kept out of the repository. It can be configured via Gradle properties
+    // (e.g. in ~/.gradle/gradle.properties) or IMMICHTV_RELEASE_* environment variables in CI.
+    // Without them the release build is left unsigned.
+    val releaseStoreFile = providers.gradleProperty("immichtv.release.storeFile")
+        .orElse(providers.environmentVariable("IMMICHTV_RELEASE_STORE_FILE"))
+        .orNull
+        ?.takeIf { it.isNotBlank() }
     signingConfigs {
         if (releaseStoreFile != null) {
             create("release") {
                 storeFile = file(releaseStoreFile)
-                storePassword = providers.gradleProperty("immichtv.release.storePassword").get()
-                keyAlias = providers.gradleProperty("immichtv.release.keyAlias").get()
-                // A PKCS12 keystore has one password for the store and its keys.
-                keyPassword = storePassword
+                storePassword = providers.gradleProperty("immichtv.release.storePassword")
+                    .orElse(providers.environmentVariable("IMMICHTV_RELEASE_STORE_PASSWORD"))
+                    .get()
+                keyAlias = providers.gradleProperty("immichtv.release.keyAlias")
+                    .orElse(providers.environmentVariable("IMMICHTV_RELEASE_KEY_ALIAS"))
+                    .get()
+                // A PKCS12 keystore has one password for the store and its keys; allow an override for JKS.
+                keyPassword = providers.gradleProperty("immichtv.release.keyPassword")
+                    .orElse(providers.environmentVariable("IMMICHTV_RELEASE_KEY_PASSWORD"))
+                    .orNull
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: storePassword
             }
         }
     }
