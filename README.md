@@ -94,8 +94,8 @@ and sideload it onto the TV, in either of these ways:
 To update, install a newer release the same way (or check **Settings → Server & About → Check for
 updates** to get a QR code for the latest release page). You stay logged in across upgrades.
 
-Release APKs are signed with a certificate whose SHA-256 fingerprint is
-`36:1D:B8:DB:9E:61:B3:8E:87:12:9B:52:FA:DF:18:C4:DF:54:B9:80:FB:BD:9E:B0:77:3F:BA:26:8E:B9:C9:C0`.
+Release APKs (v3.0+) are signed with a certificate whose SHA-256 fingerprint is
+`90:D6:DA:6A:43:64:B6:AC:67:82:DF:C8:77:8E:A1:4A:AC:91:BD:AB:D1:BB:06:5F:D2:D0:EA:61:C4:EC:F3:76`.
 
 To build it yourself instead, see [Development](#development).
 
