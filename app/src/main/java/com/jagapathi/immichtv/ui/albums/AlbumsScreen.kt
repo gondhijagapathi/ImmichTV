@@ -72,6 +72,7 @@ import com.jagapathi.immichtv.ui.components.ErrorMessage
 import com.jagapathi.immichtv.ui.components.itemCount
 import com.jagapathi.immichtv.ui.components.TvBringIntoViewSpec
 import com.jagapathi.immichtv.ui.components.columnFocus
+import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import kotlinx.coroutines.flow.first
 
 /**
@@ -124,7 +125,7 @@ private fun AlbumsGrid(
     onAlbumClick: (albumId: String) -> Unit
 ) {
     val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 280.dp, behind = 140.dp) }
-    val gridState = rememberLazyGridState(cacheWindow = cacheWindow)
+    val gridState = rememberLazyGridState()
     val currentOnAlbumFocused by rememberUpdatedState(onAlbumFocused)
     val rows by rememberUpdatedState(remember(groups) { albumRows(groups, AlbumsDefaults.Columns) })
     val columnFocus = remember { ColumnFocus(isScrolling = { gridState.isScrollInProgress }) { rows } }
@@ -170,6 +171,7 @@ private fun AlbumsGrid(
         LazyVerticalGrid(
             columns = GridCells.Fixed(AlbumsDefaults.Columns),
             state = gridState,
+            cacheWindow = cacheWindow,
             contentPadding = PaddingValues(
                 start = AlbumsDefaults.HorizontalPadding,
                 end = AlbumsDefaults.HorizontalPadding,
@@ -244,7 +246,7 @@ private fun AlbumCard(
 
     if (focusRequester != null) {
         LaunchedEffect(focusRequester, album.id) {
-            if (runCatching { focusRequester.requestFocus() }.getOrDefault(false)) {
+            if (focusRequester.tryRequestFocus()) {
                 onFocusRequested()
             }
         }

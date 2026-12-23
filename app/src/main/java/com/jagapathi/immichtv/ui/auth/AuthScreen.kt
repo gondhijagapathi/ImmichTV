@@ -1,5 +1,9 @@
 package com.jagapathi.immichtv.ui.auth
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,8 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -23,7 +30,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
@@ -35,14 +44,13 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,6 +60,8 @@ import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.jagapathi.immichtv.R
+import com.jagapathi.immichtv.network.needsLocalNetworkPermission
+import com.jagapathi.immichtv.ui.components.tryRequestFocus
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -65,6 +75,12 @@ fun AuthScreen(
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val loginSuccessProfileId by viewModel.loginSuccessProfileId.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val localNetworkPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.login()
+    }
     val serverUrlFocusRequester = remember { FocusRequester() }
     val emailFocusRequester = remember { FocusRequester() }
     val passwordFocusRequester = remember { FocusRequester() }
@@ -75,13 +91,23 @@ fun AuthScreen(
             email.isBlank() -> emailFocusRequester
             else -> passwordFocusRequester
         }
-        target.requestFocus()
+        target.tryRequestFocus()
     }
 
     LaunchedEffect(loginSuccessProfileId) {
         val profileId = loginSuccessProfileId ?: return@LaunchedEffect
         viewModel.resetLoginSuccessEvent()
         onLoginSuccess(profileId)
+    }
+
+    val submitLogin = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+            context.needsLocalNetworkPermission(serverUrl)
+        ) {
+            localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        } else {
+            viewModel.login()
+        }
     }
 
     Box(
@@ -162,7 +188,7 @@ fun AuthScreen(
                 onValueChange = viewModel::onPasswordChange,
                 label = stringResource(R.string.auth_password),
                 enabled = !isLoading,
-                visualTransformation = PasswordVisualTransformation(),
+                outputTransformation = PasswordOutputTransformation,
                 keyboardOptions = KeyboardOptions(
                     autoCorrectEnabled = false,
                     keyboardType = KeyboardType.Password,
@@ -175,7 +201,7 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             Button(
-                onClick = viewModel::login,
+                onClick = submitLogin,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !isLoading
             ) {
@@ -224,13 +250,26 @@ private fun TvTextField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     placeholder: String? = null,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
+    outputTransformation: OutputTransformation? = null,
     hideKeyboardOnDone: Boolean = false
 ) {
+    val textFieldState = rememberTextFieldState(initialText = value)
+    val currentValue by rememberUpdatedState(value)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
     var isEditing by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }.collect { text ->
+            if (text != currentValue) currentOnValueChange(text)
+        }
+    }
+    LaunchedEffect(value) {
+        if (textFieldState.text.toString() != value) {
+            textFieldState.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
     LaunchedEffect(enabled) {
         if (!enabled) isEditing = false
     }
@@ -239,8 +278,7 @@ private fun TvTextField(
     }
 
     OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
+        state = textFieldState,
         enabled = enabled,
         readOnly = !isEditing,
         label = { androidx.compose.material3.Text(label) },
@@ -274,13 +312,17 @@ private fun TvTextField(
                     else -> false
                 }
             },
-        singleLine = true,
-        visualTransformation = visualTransformation,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        outputTransformation = outputTransformation,
         keyboardOptions = keyboardOptions,
-        keyboardActions = KeyboardActions(onAny = {
+        onKeyboardAction = {
             isEditing = false
             if (hideKeyboardOnDone) keyboardController?.hide()
             focusManager.moveFocus(FocusDirection.Down)
-        })
+        }
     )
+}
+
+private val PasswordOutputTransformation = OutputTransformation {
+    if (length > 0) replace(0, length, "\u2022".repeat(length))
 }

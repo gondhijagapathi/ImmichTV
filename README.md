@@ -141,7 +141,7 @@ email and password). You can also revoke the TV's session at any time from the I
 ### Prerequisites
 
 - Android Studio (a recent version with Android Gradle Plugin 9 support), or just the Android SDK
-  with platform 37.
+  with platform 37.2.
 - No separate JDK setup: Gradle downloads the toolchain it needs.
 
 ### Build and test

@@ -54,7 +54,7 @@ fun ConfirmDialog(
         properties = DialogProperties(dismissOnBackPress = !isBusy, dismissOnClickOutside = !isBusy)
     ) {
         LaunchedEffect(Unit) {
-            runCatching { cancelFocusRequester.requestFocus() }
+            cancelFocusRequester.tryRequestFocus()
         }
 
         Surface(

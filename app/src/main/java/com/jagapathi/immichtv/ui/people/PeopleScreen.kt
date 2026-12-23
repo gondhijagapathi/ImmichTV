@@ -58,6 +58,7 @@ import coil3.size.Size as CoilSize
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.ui.components.ErrorMessage
 import com.jagapathi.immichtv.ui.components.TvBringIntoViewSpec
+import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import kotlinx.coroutines.flow.first
 
 /**
@@ -110,7 +111,7 @@ private fun PeopleGrid(
     onPersonClick: (personId: String) -> Unit
 ) {
     val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 280.dp, behind = 140.dp) }
-    val gridState = rememberLazyGridState(cacheWindow = cacheWindow)
+    val gridState = rememberLazyGridState()
     val currentOnPersonFocused by rememberUpdatedState(onPersonFocused)
     val density = LocalDensity.current
     val windowWidthPx = LocalWindowInfo.current.containerSize.width
@@ -154,6 +155,7 @@ private fun PeopleGrid(
         LazyVerticalGrid(
             columns = GridCells.Fixed(PeopleDefaults.Columns),
             state = gridState,
+            cacheWindow = cacheWindow,
             contentPadding = PaddingValues(
                 start = PeopleDefaults.HorizontalPadding,
                 end = PeopleDefaults.HorizontalPadding,
@@ -202,7 +204,7 @@ private fun PersonCard(
 
     if (focusRequester != null) {
         LaunchedEffect(focusRequester, person.id) {
-            if (runCatching { focusRequester.requestFocus() }.getOrDefault(false)) {
+            if (focusRequester.tryRequestFocus()) {
                 onFocusRequested()
             }
         }

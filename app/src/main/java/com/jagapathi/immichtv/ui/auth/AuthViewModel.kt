@@ -96,6 +96,7 @@ class AuthViewModel @AssistedInject constructor(
                     resetPinProfileId = resetPinProfileId
                 )
                 _password.value = ""
+                _isLoading.value = false
                 _loginSuccessProfileId.value = saved.id
             } catch (e: CancellationException) {
                 throw e

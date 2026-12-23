@@ -65,6 +65,7 @@ import com.jagapathi.immichtv.ui.components.rememberAvatarFile
 import com.jagapathi.immichtv.ui.components.SetPinDialog
 import com.jagapathi.immichtv.ui.components.lockoutSeconds
 import com.jagapathi.immichtv.ui.components.toMessage
+import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -119,7 +120,7 @@ fun ProfilesScreen(
 
     LaunchedEffect(initialFocusId, isManaging) {
         if (initialFocusId != null) {
-            runCatching { primaryFocusRequester.requestFocus() }
+            primaryFocusRequester.tryRequestFocus()
         }
     }
 
@@ -486,7 +487,7 @@ private fun ManageProfileDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         LaunchedEffect(Unit) {
-            runCatching { firstActionFocus.requestFocus() }
+            firstActionFocus.tryRequestFocus()
         }
 
         Surface(

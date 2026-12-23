@@ -1,6 +1,7 @@
 package com.jagapathi.immichtv.data
 
-import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.FileStorage
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.jagapathi.immichtv.model.ImmichCredentials
 import com.jagapathi.immichtv.model.ProfilePin
@@ -44,12 +45,15 @@ class PreferenceRepositoryTest {
     /** Opens the settings file the same way the app does, but with a software key. */
     private fun open(key: SecretKey = this.key): PreferenceRepository {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val dataStore = DataStoreFactory.create(
-            serializer = AppSettingsSerializer(AesGcmCipher(keyProvider = { key })),
-            corruptionHandler = ReplaceFileCorruptionHandler { AppSettings() },
-            scope = scope,
-            produceFile = { settingsFile }
+        val dataStore = DataStore.Builder(
+            storage = FileStorage(
+                serializer = AppSettingsSerializer(AesGcmCipher(keyProvider = { key })),
+                produceFile = { settingsFile }
+            ),
+            context = scope.coroutineContext
         )
+            .setCorruptionHandler(ReplaceFileCorruptionHandler { AppSettings() })
+            .build()
         return PreferenceRepository(dataStore, scope)
     }
 
@@ -311,12 +315,15 @@ class PreferenceRepositoryTest {
         val order = java.util.Collections.synchronizedList(mutableListOf<String>())
         scope.coroutineContext.job.cancelAndJoin()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val dataStore = DataStoreFactory.create(
-            serializer = AppSettingsSerializer(AesGcmCipher(keyProvider = { key })),
-            corruptionHandler = ReplaceFileCorruptionHandler { AppSettings() },
-            scope = scope,
-            produceFile = { settingsFile }
+        val dataStore = DataStore.Builder(
+            storage = FileStorage(
+                serializer = AppSettingsSerializer(AesGcmCipher(keyProvider = { key })),
+                produceFile = { settingsFile }
+            ),
+            context = scope.coroutineContext
         )
+            .setCorruptionHandler(ReplaceFileCorruptionHandler { AppSettings() })
+            .build()
         val repo = PreferenceRepository(dataStore, scope)
         val ready = launch(Dispatchers.Unconfined) {
             repo.isLoaded.first { it }

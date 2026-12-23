@@ -68,6 +68,7 @@ import coil3.size.Precision
 import coil3.size.Scale
 import coil3.size.Size as CoilSize
 import com.jagapathi.immichtv.R
+import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import kotlinx.coroutines.delay
 import java.text.NumberFormat
 
@@ -163,13 +164,13 @@ internal fun AssetViewer(
         var focusControls by remember { mutableStateOf(false) }
         var lastSeekAt by remember { mutableLongStateOf(0L) }
 
-        LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+        LaunchedEffect(Unit) { focusRequester.tryRequestFocus() }
         // Take focus back when the video controls go away, so the keys keep working, and drop
         // any unconsumed request to focus controls so it doesn't fire on a later video.
         LaunchedEffect(isVideo, showDetails) {
             if (!isVideo || !showDetails) {
                 focusControls = false
-                runCatching { focusRequester.requestFocus() }
+                focusRequester.tryRequestFocus()
             }
         }
         BackHandler(enabled = controlsFocused) { showDetails = false }
@@ -234,7 +235,7 @@ internal fun AssetViewer(
                             focusControls = true
                             detailsShownAt++
                         }
-                        ViewerAction.LeaveControls -> runCatching { focusRequester.requestFocus() }
+                        ViewerAction.LeaveControls -> { focusRequester.tryRequestFocus() }
                     }
                     true
                 }

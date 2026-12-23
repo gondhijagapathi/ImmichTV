@@ -86,6 +86,7 @@ import com.jagapathi.immichtv.ui.components.ErrorMessage
 import com.jagapathi.immichtv.ui.components.TvBringIntoViewSpec
 import com.jagapathi.immichtv.ui.components.clipDrawing
 import com.jagapathi.immichtv.ui.components.columnFocus
+import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -164,7 +165,7 @@ private fun TimelineContent(
     // Keep ~2 rows pre-composed ahead (via pausable prefetch during idle frame time) and ~1 row
     // behind so reversing direction doesn't recompose or tear down tiles.
     val cacheWindow = remember { LazyLayoutCacheWindow(ahead = CacheWindowAhead, behind = CacheWindowBehind) }
-    val listState = rememberLazyListState(cacheWindow = cacheWindow)
+    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val currentLayout by rememberUpdatedState(layout)
     // List indices are shifted by one when there's a header above the photos.
@@ -375,6 +376,7 @@ private fun TimelineContent(
             // with the lazy layout's work for each item and, up to Android 9, a View behind each.
             LazyColumn(
                 state = listState,
+                cacheWindow = cacheWindow,
                 contentPadding = PaddingValues(
                     start = TimelineDefaults.HorizontalPadding,
                     end = TimelineDefaults.ScrubberWidth,
@@ -440,7 +442,7 @@ private fun TimelineContent(
                     scope.launch { listState.scrollToItem(itemOffset + currentLayout.monthHeaderIndex(month)) }
                 },
                 onMonthSelected = { month -> focusTile(AssetPosition(month, 0)) },
-                onReturn = { runCatching { gridFocusRequester.requestFocus() } },
+                onReturn = { gridFocusRequester.tryRequestFocus() },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
@@ -460,7 +462,7 @@ private fun TimelineContent(
             DisposableEffect(Unit) {
                 onDispose {
                     if (retryFocused && currentMonthError == null) {
-                        runCatching { gridFocusRequester.requestFocus() }
+                        gridFocusRequester.tryRequestFocus()
                     }
                 }
             }
@@ -480,7 +482,7 @@ private fun TimelineContent(
                 Button(
                     onClick = {
                         viewModel.retryFailedMonths()
-                        runCatching { gridFocusRequester.requestFocus() }
+                        gridFocusRequester.tryRequestFocus()
                     },
                     colors = ButtonDefaults.colors(
                         containerColor = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.15f),
@@ -595,7 +597,7 @@ private fun AssetTile(
 ) {
     if (pendingFocusRequester != null) {
         LaunchedEffect(pendingFocusRequester, position) {
-            if (runCatching { pendingFocusRequester.requestFocus() }.getOrDefault(false)) {
+            if (pendingFocusRequester.tryRequestFocus()) {
                 onFocusRequested()
             }
         }
