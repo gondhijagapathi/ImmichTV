@@ -7,6 +7,7 @@ import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.PreferenceRepository
 import com.jagapathi.immichtv.network.ImmichApiService
 import com.jagapathi.immichtv.network.ImmichApiService.ThumbnailSize
+import com.jagapathi.immichtv.network.isSessionExpired
 import com.jagapathi.immichtv.network.toUserMessage
 import com.jagapathi.immichtv.ui.components.UiText
 import dagger.assisted.Assisted
@@ -28,7 +29,11 @@ sealed interface AlbumUiState {
     data object Loading : AlbumUiState
 
     /** [isGone] when the album was deleted or unshared, so retrying won't help. */
-    data class Error(val message: UiText, val isGone: Boolean) : AlbumUiState
+    data class Error(
+        val message: UiText,
+        val isGone: Boolean,
+        val isSessionExpired: Boolean = false
+    ) : AlbumUiState
 
     data class Ready(val album: AlbumUi) : AlbumUiState
 }
@@ -79,7 +84,11 @@ class AlbumViewModel @AssistedInject constructor(
         if (status == HttpStatusCode.BadRequest || status == HttpStatusCode.NotFound) {
             AlbumUiState.Error(UiText(R.string.error_album_unavailable), isGone = true)
         } else {
-            AlbumUiState.Error(UiText(R.string.error_load_album, e.toUserMessage()), isGone = false)
+            AlbumUiState.Error(
+                UiText(R.string.error_load_album, e.toUserMessage()),
+                isGone = false,
+                isSessionExpired = e.isSessionExpired()
+            )
         }
     }
 

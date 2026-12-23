@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import com.jagapathi.immichtv.R
@@ -44,6 +47,7 @@ fun MainScreen(
     onNavigateToSettings: () -> Unit,
     onSwitchProfile: () -> Unit,
     onAddProfile: (prefillServerUrl: String?) -> Unit,
+    onSignInAgain: () -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenPerson: (personId: String) -> Unit,
     onLogoutSuccess: (hasRemainingProfiles: Boolean) -> Unit
@@ -53,6 +57,8 @@ fun MainScreen(
     val avatarVersions by viewModel.avatarVersions.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableStateOf(MainNavItem.Home) }
     val tabFocusRequesters = remember { MainNavItem.entries.associateWith { FocusRequester() } }
+    val refreshTicks = remember { mutableStateMapOf<MainNavItem, Int>() }
+    val refreshingTabs = remember { mutableStateMapOf<MainNavItem, Boolean>() }
     var showLogoutDialog by remember { mutableStateOf(false) }
 
     // The album or person opened from here, kept while their page is open. When this screen comes
@@ -64,6 +70,10 @@ fun MainScreen(
     val logoutEvent by viewModel.logoutEvent.collectAsStateWithLifecycle()
     val isLoggingOut by viewModel.isLoggingOut.collectAsStateWithLifecycle()
     var logoutProfileName by remember { mutableStateOf<String?>(null) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        viewModel.refreshActiveProfileIfStale()
+    }
 
     LaunchedEffect(logoutEvent) {
         val current = logoutEvent ?: return@LaunchedEffect
@@ -95,6 +105,11 @@ fun MainScreen(
                         }
                         selectedTab = tab
                     },
+                    onRefreshClick = {
+                        refreshTicks[selectedTab] = (refreshTicks[selectedTab] ?: 0) + 1
+                        viewModel.refreshActiveProfile()
+                    },
+                    isRefreshing = refreshingTabs[selectedTab] == true,
                     onSettingsClick = onNavigateToSettings,
                     onSwitchProfileClick = onSwitchProfile,
                     onAddProfileClick = { onAddProfile(activeProfile?.credentials?.serverUrl) },
@@ -132,6 +147,9 @@ fun MainScreen(
                     tabStateHolder.SaveableStateProvider(targetTab.name) {
                         TabContent(
                             tab = targetTab,
+                            refreshTick = refreshTicks[targetTab] ?: 0,
+                            onRefreshingChange = { refreshingTabs[targetTab] = it },
+                            onSignInAgain = onSignInAgain,
                             onOpenAlbum = { albumId ->
                                 openedItemId = albumId
                                 onOpenAlbum(albumId)
@@ -170,22 +188,36 @@ fun MainScreen(
 @Composable
 private fun TabContent(
     tab: MainNavItem,
+    refreshTick: Int,
+    onRefreshingChange: (Boolean) -> Unit,
+    onSignInAgain: () -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenPerson: (personId: String) -> Unit,
     itemToFocus: String?,
     onItemFocused: () -> Unit
 ) {
     when (tab) {
-        MainNavItem.Home -> PhotoTimeline(query = TimelineQuery.Library)
+        MainNavItem.Home -> PhotoTimeline(
+            query = TimelineQuery.Library,
+            refreshTick = refreshTick,
+            onRefreshingChange = onRefreshingChange,
+            onSignInAgain = onSignInAgain
+        )
         MainNavItem.Albums -> AlbumsScreen(
             onAlbumClick = onOpenAlbum,
             focusAlbumId = itemToFocus,
-            onAlbumFocused = onItemFocused
+            onAlbumFocused = onItemFocused,
+            refreshTick = refreshTick,
+            onRefreshingChange = onRefreshingChange,
+            onSignInAgain = onSignInAgain
         )
         MainNavItem.People -> PeopleScreen(
             onPersonClick = onOpenPerson,
             focusPersonId = itemToFocus,
-            onPersonFocused = onItemFocused
+            onPersonFocused = onItemFocused,
+            refreshTick = refreshTick,
+            onRefreshingChange = onRefreshingChange,
+            onSignInAgain = onSignInAgain
         )
     }
 }

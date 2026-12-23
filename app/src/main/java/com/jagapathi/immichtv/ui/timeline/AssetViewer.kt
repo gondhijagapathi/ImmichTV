@@ -55,7 +55,9 @@ import androidx.media3.common.util.Util
 import androidx.media3.ui.compose.state.rememberPlayPauseButtonState
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import android.graphics.Bitmap
 import coil3.ImageLoader
+import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.asImage
 import coil3.compose.AsyncImage
@@ -63,6 +65,7 @@ import coil3.compose.LocalPlatformContext
 import coil3.memory.MemoryCache
 import coil3.request.Disposable
 import coil3.request.ImageRequest
+import coil3.request.allowRgb565
 import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Scale
@@ -368,17 +371,13 @@ private fun ViewerImage(
         rememberThumbHashPlaceholder(asset.thumbhash)
     }
     val request = remember(asset.id, previewUrl, thumbnailUrl, viewerSize, cachedThumbHash, context) {
-        ImageRequest.Builder(context)
-            .data(previewUrl)
-            .memoryCacheKey(previewUrl)
-            .size(viewerSize)
-            .scale(Scale.FIT)
-            .precision(Precision.INEXACT)
-            .crossfade(false)
-            // Show the grid's thumbnail, or an already-decoded placeholder, until the preview arrives.
-            .placeholderMemoryCacheKey(thumbnailUrl)
-            .apply { if (cachedThumbHash != null) placeholder(cachedThumbHash.asImage()) }
-            .build()
+        buildViewerPreviewRequest(
+            context = context,
+            previewUrl = previewUrl,
+            viewerSize = viewerSize,
+            thumbnailUrl = thumbnailUrl,
+            cachedThumbHash = cachedThumbHash
+        )
     }
     key(asset.id, reloadKey) {
         AsyncImage(
@@ -400,6 +399,28 @@ private fun ViewerImage(
         )
     }
 }
+
+internal fun buildViewerPreviewRequest(
+    context: PlatformContext,
+    previewUrl: String?,
+    viewerSize: CoilSize,
+    thumbnailUrl: String? = null,
+    cachedThumbHash: Bitmap? = null
+): ImageRequest = ImageRequest.Builder(context)
+    .data(previewUrl)
+    .memoryCacheKey(previewUrl)
+    .size(viewerSize)
+    .scale(Scale.FIT)
+    .precision(Precision.INEXACT)
+    .crossfade(false)
+    // Override the ImageLoader's grid RGB_565 default so full-screen TV photos avoid color banding.
+    .allowRgb565(false)
+    .apply {
+        // Show the grid's thumbnail, or an already-decoded placeholder, until the preview arrives.
+        if (thumbnailUrl != null) placeholderMemoryCacheKey(thumbnailUrl)
+        if (cachedThumbHash != null) placeholder(cachedThumbHash.asImage())
+    }
+    .build()
 
 private fun Key.isConfirmKey() = this == Key.DirectionCenter || this == Key.Enter || this == Key.NumPadEnter
 
@@ -451,15 +472,7 @@ private fun PreloadNeighbours(
         }
         for (url in desired) {
             if (url in inFlight) continue
-            val request = ImageRequest.Builder(context)
-                .data(url)
-                .memoryCacheKey(url)
-                .size(viewerSize)
-                .scale(Scale.FIT)
-                .precision(Precision.INEXACT)
-                .crossfade(false)
-                .build()
-            inFlight[url] = imageLoader.enqueue(request)
+            inFlight[url] = imageLoader.enqueue(buildViewerPreviewRequest(context, url, viewerSize))
         }
     }
 }

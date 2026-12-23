@@ -30,7 +30,7 @@ fun ErrorMessage(
 ) {
     val focusRequester = remember { FocusRequester() }
     if (requestFocus) {
-        LaunchedEffect(Unit) { focusRequester.requestFocus() }
+        LaunchedEffect(Unit) { focusRequester.tryRequestFocus() }
     }
 
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {

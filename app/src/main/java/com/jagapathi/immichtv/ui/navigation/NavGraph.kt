@@ -29,7 +29,9 @@ data class Auth(
     val prefillServerUrl: String? = null,
     val prefillEmail: String? = null,
     val resetPinProfileId: String? = null,
-    val resetPinForName: String? = null
+    val resetPinForName: String? = null,
+    val reauthForName: String? = null,
+    val isReauthenticating: Boolean = false
 )
 
 @Serializable
@@ -51,7 +53,8 @@ data class Person(val id: String)
 @Composable
 fun NavGraph(
     navController: NavHostController,
-    startDestination: Any
+    startDestination: Any,
+    activeProfile: () -> UserProfile? = { null }
 ) {
     fun replaceRoot(destination: Any) {
         navController.navigate(destination) {
@@ -67,6 +70,19 @@ fun NavGraph(
                 prefillEmail = profile.email,
                 resetPinProfileId = profile.id,
                 resetPinForName = profile.name
+            )
+        )
+    }
+
+    fun openSignInAgain(entry: NavBackStackEntry) {
+        if (!entry.isResumed()) return
+        val profile = activeProfile()
+        navController.navigate(
+            Auth(
+                prefillServerUrl = profile?.credentials?.serverUrl,
+                prefillEmail = profile?.email,
+                reauthForName = profile?.name?.takeIf { it.isNotBlank() },
+                isReauthenticating = true
             )
         )
     }
@@ -123,6 +139,7 @@ fun NavGraph(
                 onAddProfile = { serverUrl ->
                     if (entry.isResumed()) navController.navigate(Auth(prefillServerUrl = serverUrl))
                 },
+                onSignInAgain = { openSignInAgain(entry) },
                 onOpenAlbum = { albumId ->
                     if (entry.isResumed()) navController.navigate(Album(albumId))
                 },
@@ -149,6 +166,7 @@ fun NavGraph(
         composable<Album> { entry ->
             AlbumScreen(
                 albumId = entry.toRoute<Album>().id,
+                onSignInAgain = { openSignInAgain(entry) },
                 onBack = {
                     if (entry.isResumed()) navController.popBackStack()
                 }
@@ -158,6 +176,7 @@ fun NavGraph(
         composable<Person> { entry ->
             PersonScreen(
                 personId = entry.toRoute<Person>().id,
+                onSignInAgain = { openSignInAgain(entry) },
                 onBack = {
                     if (entry.isResumed()) navController.popBackStack()
                 }

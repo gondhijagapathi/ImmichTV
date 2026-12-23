@@ -114,22 +114,62 @@ fun PhotoTimeline(
     modifier: Modifier = Modifier,
     emptyText: String = stringResource(R.string.timeline_empty),
     requestInitialFocus: Boolean = false,
+    refreshTick: Int = 0,
+    onRefreshingChange: (Boolean) -> Unit = {},
+    onSignInAgain: (() -> Unit)? = null,
     header: (@Composable () -> Unit)? = null
 ) {
     val viewModel = hiltViewModel<TimelineViewModel, TimelineViewModel.Factory>(
         key = "PhotoTimeline:$query"
     ) { factory -> factory.create(query) }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val currentOnRefreshingChange by rememberUpdatedState(onRefreshingChange)
+    var handledRefreshTick by remember { mutableIntStateOf(refreshTick) }
+    var isViewerOpen by remember { mutableStateOf(false) }
+    var contentHasFocus by remember { mutableStateOf(false) }
+    var lastStateKey by remember { mutableStateOf<Any?>(null) }
+    var refocusContent by remember { mutableStateOf(false) }
+    val stateKey: Any = when (val current = state) {
+        is TimelineUiState.Ready -> current.loadId
+        is TimelineUiState.Error -> "error:${current.isSessionExpired}"
+        TimelineUiState.Loading -> "loading"
+    }
+    if (stateKey != lastStateKey) {
+        refocusContent = lastStateKey != null && contentHasFocus
+        lastStateKey = stateKey
+    }
+    val shouldRequestFocus = requestInitialFocus || refocusContent
 
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    LaunchedEffect(isRefreshing) { currentOnRefreshingChange(isRefreshing) }
+    DisposableEffect(Unit) { onDispose { currentOnRefreshingChange(false) } }
+    LaunchedEffect(refreshTick) {
+        if (refreshTick != handledRefreshTick) {
+            handledRefreshTick = refreshTick
+            viewModel.refresh()
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (!isViewerOpen) viewModel.refreshIfStale()
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onFocusChanged { contentHasFocus = it.hasFocus },
+        contentAlignment = Alignment.Center
+    ) {
         when (val current = state) {
             TimelineUiState.Loading -> CircularProgressIndicator()
-            is TimelineUiState.Error -> ErrorMessage(
-                message = current.message.asString(),
-                actionLabel = stringResource(R.string.retry),
-                onAction = viewModel::retry,
-                requestFocus = requestInitialFocus
-            )
+            is TimelineUiState.Error -> {
+                val reauth = current.isSessionExpired && onSignInAgain != null
+                ErrorMessage(
+                    message = current.message.asString(),
+                    actionLabel = stringResource(if (reauth) R.string.auth_sign_in_again else R.string.retry),
+                    onAction = if (reauth) onSignInAgain else viewModel::retry,
+                    requestFocus = shouldRequestFocus
+                )
+            }
             is TimelineUiState.Ready -> if (current.layout.months.isEmpty() && header == null) {
                 Text(
                     text = emptyText,
@@ -145,7 +185,9 @@ fun PhotoTimeline(
                         layout = current.layout,
                         apiBaseUrl = current.apiBaseUrl,
                         viewModel = viewModel,
-                        requestInitialFocus = requestInitialFocus,
+                        requestInitialFocus = shouldRequestFocus,
+                        onSignInAgain = onSignInAgain,
+                        onViewerOpenChange = { isViewerOpen = it },
                         header = header
                     )
                 }
@@ -161,6 +203,8 @@ private fun TimelineContent(
     apiBaseUrl: String,
     viewModel: TimelineViewModel,
     requestInitialFocus: Boolean,
+    onSignInAgain: (() -> Unit)?,
+    onViewerOpenChange: (Boolean) -> Unit,
     header: (@Composable () -> Unit)?
 ) {
     // Keep ~2 rows pre-composed ahead (via pausable prefetch during idle frame time) and ~1 row
@@ -195,6 +239,11 @@ private fun TimelineContent(
     // Focuses the grid's last focused photo, through its focusRestorer.
     val gridFocusRequester = remember { FocusRequester() }
     var viewerPosition by remember { mutableStateOf<AssetPosition?>(null) }
+    val currentOnViewerOpenChange by rememberUpdatedState(onViewerOpenChange)
+    DisposableEffect(viewerPosition != null) {
+        currentOnViewerOpenChange(viewerPosition != null)
+        onDispose { currentOnViewerOpenChange(false) }
+    }
     val monthError by viewModel.monthError.collectAsStateWithLifecycle()
 
     // Made once here rather than in each header, scrubber, or viewer: building formats is slow.
@@ -475,8 +524,9 @@ private fun TimelineContent(
                     .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(8.dp))
                     .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
             ) {
+                val reauthMonth = displayedMonthError?.isSessionExpired == true && onSignInAgain != null
                 Text(
-                    text = displayedMonthError?.asString().orEmpty(),
+                    text = displayedMonthError?.message?.asString().orEmpty(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.weight(1f, fill = false)
@@ -484,8 +534,12 @@ private fun TimelineContent(
                 Spacer(modifier = Modifier.width(12.dp))
                 Button(
                     onClick = {
-                        viewModel.retryFailedMonths()
-                        gridFocusRequester.tryRequestFocus()
+                        if (reauthMonth) {
+                            onSignInAgain()
+                        } else {
+                            viewModel.retryFailedMonths()
+                            gridFocusRequester.tryRequestFocus()
+                        }
                     },
                     colors = ButtonDefaults.colors(
                         containerColor = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.15f),
@@ -496,7 +550,10 @@ private fun TimelineContent(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     modifier = Modifier.onFocusChanged { retryFocused = it.isFocused }
                 ) {
-                    Text(stringResource(R.string.retry), style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        stringResource(if (reauthMonth) R.string.auth_sign_in_again else R.string.retry),
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
         }

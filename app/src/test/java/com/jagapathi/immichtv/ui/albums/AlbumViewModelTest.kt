@@ -72,6 +72,7 @@ class AlbumViewModelTest {
         val error = viewModel.awaitError()
 
         assertTrue(error.isGone)
+        assertFalse(error.isSessionExpired)
         assertEquals(UiText(R.string.error_album_unavailable), error.message)
     }
 
@@ -88,6 +89,7 @@ class AlbumViewModelTest {
 
         val error = viewModel.awaitError()
         assertFalse(error.isGone)
+        assertFalse(error.isSessionExpired)
         assertEquals(
             UiText(R.string.error_load_album, UiText(R.string.error_server, 503)),
             error.message
@@ -96,5 +98,15 @@ class AlbumViewModelTest {
         fail = false
         viewModel.retry()
         viewModel.state.await { it is AlbumUiState.Ready }
+    }
+
+    @Test
+    fun `401 marks session expired without treating the album as gone`() = runBlocking {
+        val viewModel = viewModel { respondJson("{}", HttpStatusCode.Unauthorized) }
+
+        val error = viewModel.awaitError()
+        assertFalse(error.isGone)
+        assertTrue(error.isSessionExpired)
+        assertEquals(UiText(R.string.error_load_album, UiText(R.string.error_session_expired)), error.message)
     }
 }

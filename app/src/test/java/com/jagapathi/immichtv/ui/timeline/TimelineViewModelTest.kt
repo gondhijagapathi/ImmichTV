@@ -7,6 +7,7 @@ import com.jagapathi.immichtv.testing.await
 import com.jagapathi.immichtv.testing.respondJson
 import com.jagapathi.immichtv.ui.components.UiText
 import com.jagapathi.immichtv.ui.video.VideoPlayerFactory
+import com.jagapathi.immichtv.util.MonotonicClock
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
@@ -20,6 +21,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -30,9 +32,11 @@ import org.junit.Test
 class TimelineViewModelTest {
 
     private lateinit var immich: FakeImmich
+    private var nowMillis = 1_000L
 
     @Before
     fun setUp() {
+        nowMillis = 1_000L
         Dispatchers.setMain(UnconfinedTestDispatcher())
     }
 
@@ -49,7 +53,8 @@ class TimelineViewModelTest {
             TimelineQuery.Library,
             immich.apiService,
             immich.repository,
-            VideoPlayerFactory { throw UnsupportedOperationException("Not used in these tests") }
+            VideoPlayerFactory { throw UnsupportedOperationException("Not used in these tests") },
+            MonotonicClock { nowMillis }
         )
     }
 
@@ -120,7 +125,7 @@ class TimelineViewModelTest {
         viewModel.loadMonths(0..0)
         val error = viewModel.monthError.await { it != null }
         assertEquals(
-            UiText(R.string.error_load_some_photos, UiText(R.string.error_server, 500)),
+            MonthError(UiText(R.string.error_load_some_photos, UiText(R.string.error_server, 500)), isSessionExpired = false),
             error
         )
         assertNull((viewModel.state.value as TimelineUiState.Ready).layout.months[0].assets)
@@ -128,6 +133,24 @@ class TimelineViewModelTest {
         viewModel.loadMonths(0..0)
         assertNotNull(viewModel.awaitLayout { it.months[0].assets != null }.months[0].assets)
         viewModel.monthError.await { it == null }
+    }
+
+    @Test
+    fun `month load returning 401 flags session expiration`() = runBlocking {
+        val viewModel = viewModel { request ->
+            when (request.url.encodedPath) {
+                "/api/timeline/buckets" -> respondJson(buckets)
+                else -> respondJson("{}", HttpStatusCode.Unauthorized)
+            }
+        }
+        viewModel.awaitLayout()
+
+        viewModel.loadMonths(0..0)
+        val error = viewModel.monthError.await { it != null }
+        assertEquals(
+            MonthError(UiText(R.string.error_load_some_photos, UiText(R.string.error_session_expired)), isSessionExpired = true),
+            error
+        )
     }
 
     @Test
@@ -142,6 +165,7 @@ class TimelineViewModelTest {
             UiText(R.string.error_load_photos, UiText(R.string.error_session_expired)),
             error.message
         )
+        assertTrue(error.isSessionExpired)
 
         fail = false
         viewModel.retry()
@@ -236,5 +260,212 @@ class TimelineViewModelTest {
 
         assertNull(reloaded.layout.months[0].assets)
         assertNull(viewModel.monthError.value)
+    }
+
+    @Test
+    fun `refreshIfStale skips when fresh, preserves loaded months when unchanged, and reloads when buckets change`() = runBlocking {
+        var bucketResponse = """[{"timeBucket": "2024-05-01", "count": 1}]"""
+        val viewModel = viewModel { request ->
+            when (request.url.encodedPath) {
+                "/api/timeline/buckets" -> respondJson(bucketResponse)
+                "/api/timeline/bucket" -> respondJson(bucket("a1"))
+                else -> error("Unexpected ${request.url}")
+            }
+        }
+
+        val initial = viewModel.state.await { it is TimelineUiState.Ready } as TimelineUiState.Ready
+        viewModel.loadMonths(0..0)
+        viewModel.awaitLayout { it.months[0].assets != null }
+        val bucketRequestsAfterInit = immich.requests.count { it.url.encodedPath == "/api/timeline/buckets" }
+
+        // Below staleness threshold: no network request.
+        nowMillis += MonotonicClock.STALE_REFRESH_MILLIS - 1L
+        viewModel.refreshIfStale()
+        assertEquals(bucketRequestsAfterInit, immich.requests.count { it.url.encodedPath == "/api/timeline/buckets" })
+
+        // Past staleness threshold with identical buckets: fetches silently without resetting loadId or loaded assets.
+        nowMillis += 1L
+        viewModel.refreshIfStale()
+        viewModel.activeRefreshJob?.join()
+        assertEquals(bucketRequestsAfterInit + 1, immich.requests.count { it.url.encodedPath == "/api/timeline/buckets" })
+        val afterUnchanged = viewModel.state.value as TimelineUiState.Ready
+        assertEquals(initial.loadId, afterUnchanged.loadId)
+        assertNotNull(afterUnchanged.layout.months[0].assets)
+        assertFalse(viewModel.isRefreshing.value)
+
+        // Past staleness threshold with new photo count: reloads with a new loadId.
+        bucketResponse = """[{"timeBucket": "2024-05-01", "count": 2}]"""
+        nowMillis += MonotonicClock.STALE_REFRESH_MILLIS
+        viewModel.refreshIfStale()
+        viewModel.activeRefreshJob?.join()
+        val updated = viewModel.state.await {
+            it is TimelineUiState.Ready && it.loadId != initial.loadId
+        } as TimelineUiState.Ready
+        assertEquals(2, updated.layout.months[0].count)
+        assertNull(updated.layout.months[0].assets)
+    }
+
+    @Test
+    fun `refreshIfStale keeps ready content on transient error but surfaces 401 session expiration`() = runBlocking {
+        var nextStatus: HttpStatusCode? = null
+        val viewModel = viewModel {
+            when (val status = nextStatus) {
+                null -> respondJson(buckets)
+                else -> respondJson("{}", status)
+            }
+        }
+        viewModel.awaitLayout()
+
+        // Transient server error while waking from sleep shouldn't wipe already-loaded photos.
+        nextStatus = HttpStatusCode.ServiceUnavailable
+        nowMillis += MonotonicClock.STALE_REFRESH_MILLIS
+        viewModel.refreshIfStale()
+        viewModel.activeRefreshJob?.join()
+        assertTrue(viewModel.state.value is TimelineUiState.Ready)
+
+        // Explicit HTTP 401 should surface the Sign in again error screen.
+        nextStatus = HttpStatusCode.Unauthorized
+        viewModel.refreshIfStale()
+        viewModel.activeRefreshJob?.join()
+        val error = viewModel.state.await { it is TimelineUiState.Error } as TimelineUiState.Error
+        assertTrue(error.isSessionExpired)
+    }
+
+    @Test
+    fun `manual refresh reloads even when bucket counts match and reports errors`() = runBlocking {
+        var fail = false
+        val viewModel = viewModel {
+            if (fail) respondJson("{}", HttpStatusCode.InternalServerError) else respondJson(buckets)
+        }
+        val initial = viewModel.state.await { it is TimelineUiState.Ready } as TimelineUiState.Ready
+
+        viewModel.refresh()
+        val refreshed = viewModel.state.await {
+            it is TimelineUiState.Ready && it.loadId == initial.loadId + 1
+        } as TimelineUiState.Ready
+        assertEquals(initial.loadId + 1, refreshed.loadId)
+        assertFalse(viewModel.isRefreshing.value)
+
+        fail = true
+        viewModel.refresh()
+        val error = viewModel.state.await { it is TimelineUiState.Error } as TimelineUiState.Error
+        assertFalse(error.isSessionExpired)
+        assertFalse(viewModel.isRefreshing.value)
+    }
+
+    @Test
+    fun `manual refresh supersedes an in-flight silent refreshIfStale`() = runBlocking {
+        val silentStarted = CompletableDeferred<Unit>()
+        val releaseSilent = CompletableDeferred<Unit>()
+        var calls = 0
+        val viewModel = viewModel {
+            calls++
+            when (calls) {
+                1 -> respondJson("""[{"timeBucket": "2024-05-01", "count": 1}]""")
+                2 -> {
+                    silentStarted.complete(Unit)
+                    releaseSilent.await()
+                    respondJson("""[{"timeBucket": "2024-05-01", "count": 99}]""")
+                }
+                else -> respondJson("""[{"timeBucket": "2024-05-01", "count": 2}]""")
+            }
+        }
+        val initial = viewModel.state.await { it is TimelineUiState.Ready } as TimelineUiState.Ready
+
+        nowMillis += MonotonicClock.STALE_REFRESH_MILLIS
+        viewModel.refreshIfStale()
+        val silentJob = viewModel.activeRefreshJob
+        silentStarted.await()
+
+        viewModel.refresh()
+        val manualJob = viewModel.activeRefreshJob
+        manualJob?.join()
+        val afterManual = viewModel.state.await {
+            it is TimelineUiState.Ready && it.loadId == initial.loadId + 1
+        } as TimelineUiState.Ready
+        assertEquals(2, afterManual.layout.months.single().count)
+        assertFalse(viewModel.isRefreshing.value)
+
+        // Letting the superseded silent request finish must not overwrite the newer manual result.
+        releaseSilent.complete(Unit)
+        silentJob?.join()
+        val finalState = viewModel.state.value as TimelineUiState.Ready
+        assertEquals(initial.loadId + 1, finalState.loadId)
+        assertEquals(2, finalState.layout.months.single().count)
+        assertFalse(viewModel.isRefreshing.value)
+    }
+
+    @Test
+    fun `refreshIfStale retries transient error when stale but does not auto-retry 401`() = runBlocking {
+        var nextStatus: HttpStatusCode? = HttpStatusCode.InternalServerError
+        val viewModel = viewModel {
+            when (val status = nextStatus) {
+                null -> respondJson(buckets)
+                else -> respondJson("{}", status)
+            }
+        }
+        val transientError = viewModel.state.await { it is TimelineUiState.Error } as TimelineUiState.Error
+        assertFalse(transientError.isSessionExpired)
+        val requestsAfterTransient = immich.requests.size
+
+        // Fresh transient error: not retried yet.
+        nowMillis += MonotonicClock.STALE_REFRESH_MILLIS - 1L
+        viewModel.refreshIfStale()
+        assertEquals(requestsAfterTransient, immich.requests.size)
+
+        // Stale transient error: retries automatically and hits 401.
+        nextStatus = HttpStatusCode.Unauthorized
+        nowMillis += 1L
+        viewModel.refreshIfStale()
+        val expiredError = viewModel.state.await {
+            it is TimelineUiState.Error && it.isSessionExpired
+        } as TimelineUiState.Error
+        assertTrue(expiredError.isSessionExpired)
+        val requestsAfter401 = immich.requests.size
+
+        // Stale 401 error: must not auto-retry without user re-authentication.
+        nextStatus = null
+        nowMillis += MonotonicClock.STALE_REFRESH_MILLIS
+        viewModel.refreshIfStale()
+        assertEquals(requestsAfter401, immich.requests.size)
+        assertTrue((viewModel.state.value as TimelineUiState.Error).isSessionExpired)
+    }
+
+    @Test
+    fun `retry cancels an in-flight manual refresh and resets isRefreshing`() = runBlocking {
+        val refreshStarted = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
+        var calls = 0
+        val viewModel = viewModel {
+            calls++
+            when (calls) {
+                1 -> respondJson("""[{"timeBucket": "2024-05-01", "count": 1}]""")
+                2 -> {
+                    refreshStarted.complete(Unit)
+                    releaseRefresh.await()
+                    respondJson("""[{"timeBucket": "2024-05-01", "count": 99}]""")
+                }
+                else -> respondJson("""[{"timeBucket": "2024-05-01", "count": 3}]""")
+            }
+        }
+        val initial = viewModel.state.await { it is TimelineUiState.Ready } as TimelineUiState.Ready
+
+        viewModel.refresh()
+        val refreshJob = viewModel.activeRefreshJob
+        refreshStarted.await()
+        assertTrue(viewModel.isRefreshing.value)
+
+        viewModel.retry()
+        assertFalse(viewModel.isRefreshing.value)
+        val reloaded = viewModel.state.await {
+            it is TimelineUiState.Ready && it.loadId == initial.loadId + 1
+        } as TimelineUiState.Ready
+        assertEquals(3, reloaded.layout.months.single().count)
+
+        releaseRefresh.complete(Unit)
+        refreshJob?.join()
+        val finalState = viewModel.state.value as TimelineUiState.Ready
+        assertEquals(3, finalState.layout.months.single().count)
+        assertFalse(viewModel.isRefreshing.value)
     }
 }

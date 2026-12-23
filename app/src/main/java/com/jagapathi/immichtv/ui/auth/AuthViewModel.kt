@@ -36,6 +36,8 @@ class AuthViewModel @AssistedInject constructor(
     val isAddingProfile: Boolean = sessionManager.profiles.value.isNotEmpty()
     val resetPinProfileId: String? = route.resetPinProfileId
     val resetPinForName: String? = route.resetPinForName
+    val isReauthenticating: Boolean = route.isReauthenticating
+    val reauthForName: String? = route.reauthForName
 
     private val _serverUrl = MutableStateFlow(route.prefillServerUrl.orEmpty())
     val serverUrl = _serverUrl.asStateFlow()

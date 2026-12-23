@@ -27,8 +27,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -49,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceBorder
@@ -87,18 +92,55 @@ fun AlbumsScreen(
     focusAlbumId: String?,
     onAlbumFocused: () -> Unit,
     modifier: Modifier = Modifier,
+    refreshTick: Int = 0,
+    onRefreshingChange: (Boolean) -> Unit = {},
+    onSignInAgain: (() -> Unit)? = null,
     viewModel: AlbumsViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val currentOnRefreshingChange by rememberUpdatedState(onRefreshingChange)
+    var handledRefreshTick by remember { mutableIntStateOf(refreshTick) }
+    var contentHasFocus by remember { mutableStateOf(false) }
+    var lastStateKey by remember { mutableStateOf<Any?>(null) }
+    var refocusError by remember { mutableStateOf(false) }
+    val stateKey: Any = when (val current = state) {
+        is AlbumsUiState.Ready -> "ready"
+        is AlbumsUiState.Error -> "error:${current.isSessionExpired}"
+        AlbumsUiState.Loading -> "loading"
+    }
+    if (stateKey != lastStateKey) {
+        refocusError = lastStateKey != null && contentHasFocus
+        lastStateKey = stateKey
+    }
 
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    LaunchedEffect(isRefreshing) { currentOnRefreshingChange(isRefreshing) }
+    DisposableEffect(Unit) { onDispose { currentOnRefreshingChange(false) } }
+    LaunchedEffect(refreshTick) {
+        if (refreshTick != handledRefreshTick) {
+            handledRefreshTick = refreshTick
+            viewModel.refresh()
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.refreshIfStale() }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onFocusChanged { contentHasFocus = it.hasFocus },
+        contentAlignment = Alignment.Center
+    ) {
         when (val current = state) {
             AlbumsUiState.Loading -> CircularProgressIndicator()
-            is AlbumsUiState.Error -> ErrorMessage(
-                message = current.message.asString(),
-                actionLabel = stringResource(R.string.retry),
-                onAction = viewModel::retry
-            )
+            is AlbumsUiState.Error -> {
+                val reauth = current.isSessionExpired && onSignInAgain != null
+                ErrorMessage(
+                    message = current.message.asString(),
+                    actionLabel = stringResource(if (reauth) R.string.auth_sign_in_again else R.string.retry),
+                    onAction = if (reauth) onSignInAgain else viewModel::retry,
+                    requestFocus = refocusError
+                )
+            }
             is AlbumsUiState.Ready -> if (current.groups.isEmpty()) {
                 Text(
                     text = stringResource(R.string.albums_empty),

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.PreferenceRepository
 import com.jagapathi.immichtv.network.ImmichApiService
+import com.jagapathi.immichtv.network.isSessionExpired
 import com.jagapathi.immichtv.network.toUserMessage
 import com.jagapathi.immichtv.ui.components.UiText
 import dagger.assisted.Assisted
@@ -29,7 +30,11 @@ sealed interface PersonUiState {
     data object Loading : PersonUiState
 
     /** [isGone] when the person was deleted or merged into someone else, so retrying won't help. */
-    data class Error(val message: UiText, val isGone: Boolean) : PersonUiState
+    data class Error(
+        val message: UiText,
+        val isGone: Boolean,
+        val isSessionExpired: Boolean = false
+    ) : PersonUiState
 
     /** [assetCount] is how many photos and videos the person is in. */
     data class Ready(val person: PersonUi, val assetCount: Int) : PersonUiState
@@ -84,7 +89,11 @@ class PersonViewModel @AssistedInject constructor(
         if (status == HttpStatusCode.BadRequest || status == HttpStatusCode.NotFound) {
             PersonUiState.Error(UiText(R.string.error_person_unavailable), isGone = true)
         } else {
-            PersonUiState.Error(UiText(R.string.error_load_person, e.toUserMessage()), isGone = false)
+            PersonUiState.Error(
+                UiText(R.string.error_load_person, e.toUserMessage()),
+                isGone = false,
+                isSessionExpired = e.isSessionExpired()
+            )
         }
     }
 

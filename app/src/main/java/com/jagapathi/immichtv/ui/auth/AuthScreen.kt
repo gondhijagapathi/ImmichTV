@@ -140,6 +140,9 @@ fun AuthScreen(
             val subtitle = when {
                 !viewModel.resetPinForName.isNullOrBlank() ->
                     stringResource(R.string.auth_subtitle_reset_pin, viewModel.resetPinForName)
+                viewModel.isReauthenticating && !viewModel.reauthForName.isNullOrBlank() ->
+                    stringResource(R.string.auth_subtitle_reauth, viewModel.reauthForName)
+                viewModel.isReauthenticating -> stringResource(R.string.auth_subtitle_reauth_generic)
                 viewModel.isAddingProfile -> stringResource(R.string.auth_subtitle_add)
                 else -> stringResource(R.string.auth_subtitle)
             }

@@ -40,6 +40,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun PersonScreen(
     personId: String,
+    onSignInAgain: () -> Unit,
     onBack: () -> Unit
 ) {
     val viewModel = hiltViewModel<PersonViewModel, PersonViewModel.Factory> { factory -> factory.create(personId) }
@@ -51,10 +52,15 @@ fun PersonScreen(
                 CircularProgressIndicator()
             }
             is PersonUiState.Error -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val (actionLabelRes, onAction) = when {
+                    current.isGone -> R.string.back to onBack
+                    current.isSessionExpired -> R.string.auth_sign_in_again to onSignInAgain
+                    else -> R.string.retry to viewModel::retry
+                }
                 ErrorMessage(
                     message = current.message.asString(),
-                    actionLabel = stringResource(if (current.isGone) R.string.back else R.string.retry),
-                    onAction = if (current.isGone) onBack else viewModel::retry,
+                    actionLabel = stringResource(actionLabelRes),
+                    onAction = onAction,
                     requestFocus = true
                 )
             }
@@ -64,6 +70,7 @@ fun PersonScreen(
                     query = current.person.timeline,
                     emptyText = stringResource(R.string.person_empty, current.person.name),
                     requestInitialFocus = true,
+                    onSignInAgain = onSignInAgain,
                     modifier = Modifier.weight(1f)
                 )
             }

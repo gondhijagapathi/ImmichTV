@@ -2,6 +2,12 @@ package com.jagapathi.immichtv.ui.main.components
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -14,6 +20,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,12 +59,14 @@ object TopBarDefaults {
     const val GradientMidAlpha = 0.7f
 }
 
-/** The tabs and the Settings and profile buttons. Focusing a tab, e.g. with [tabFocusRequesters], selects it. */
+/** The tabs and the Refresh, Settings, and profile buttons. Focusing a tab, e.g. with [tabFocusRequesters], selects it. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun TopNavigationBar(
     selectedItem: MainNavItem,
     onItemSelected: (MainNavItem) -> Unit,
+    onRefreshClick: () -> Unit,
+    isRefreshing: Boolean,
     onSettingsClick: () -> Unit,
     onSwitchProfileClick: () -> Unit,
     onAddProfileClick: () -> Unit,
@@ -113,6 +122,8 @@ fun TopNavigationBar(
             )
 
             UtilityActions(
+                onRefreshClick = onRefreshClick,
+                isRefreshing = isRefreshing,
                 onSettingsClick = onSettingsClick,
                 onSwitchProfileClick = onSwitchProfileClick,
                 onAddProfileClick = onAddProfileClick,
@@ -199,6 +210,8 @@ private fun TabContent(item: MainNavItem) {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun UtilityActions(
+    onRefreshClick: () -> Unit,
+    isRefreshing: Boolean,
     onSettingsClick: () -> Unit,
     onSwitchProfileClick: () -> Unit,
     onAddProfileClick: () -> Unit,
@@ -229,6 +242,40 @@ private fun UtilityActions(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(TopBarDefaults.TabItemSpacing)
         ) {
+            IconButton(
+                // Keep the button enabled while refreshing so TV focus stays stable on it.
+                onClick = { if (!isRefreshing) onRefreshClick() },
+                modifier = Modifier.clip(CircleShape),
+                colors = IconButtonDefaults.colors(
+                    containerColor = Color.Transparent,
+                    focusedContainerColor = MaterialTheme.colorScheme.onSurface,
+                    focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface
+                )
+            ) {
+                val iconModifier = if (isRefreshing) {
+                    val transition = rememberInfiniteTransition(label = "RefreshSpin")
+                    val rotation = transition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 360f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 900, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart
+                        ),
+                        label = "RefreshRotation"
+                    )
+                    Modifier
+                        .size(TopBarDefaults.UtilityIconSize)
+                        .graphicsLayer { rotationZ = rotation.value }
+                } else {
+                    Modifier.size(TopBarDefaults.UtilityIconSize)
+                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_refresh),
+                    contentDescription = stringResource(R.string.refresh),
+                    modifier = iconModifier
+                )
+            }
+
             IconButton(
                 onClick = onSettingsClick,
                 modifier = Modifier.clip(CircleShape),

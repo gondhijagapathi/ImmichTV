@@ -29,6 +29,7 @@ import com.jagapathi.immichtv.ui.timeline.PhotoTimeline
 @Composable
 fun AlbumScreen(
     albumId: String,
+    onSignInAgain: () -> Unit,
     onBack: () -> Unit
 ) {
     val viewModel = hiltViewModel<AlbumViewModel, AlbumViewModel.Factory> { factory -> factory.create(albumId) }
@@ -40,10 +41,15 @@ fun AlbumScreen(
                 CircularProgressIndicator()
             }
             is AlbumUiState.Error -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val (actionLabelRes, onAction) = when {
+                    current.isGone -> R.string.back to onBack
+                    current.isSessionExpired -> R.string.auth_sign_in_again to onSignInAgain
+                    else -> R.string.retry to viewModel::retry
+                }
                 ErrorMessage(
                     message = current.message.asString(),
-                    actionLabel = stringResource(if (current.isGone) R.string.back else R.string.retry),
-                    onAction = if (current.isGone) onBack else viewModel::retry,
+                    actionLabel = stringResource(actionLabelRes),
+                    onAction = onAction,
                     requestFocus = true
                 )
             }
@@ -53,6 +59,7 @@ fun AlbumScreen(
                     query = current.album.timeline,
                     emptyText = stringResource(R.string.album_empty),
                     requestInitialFocus = true,
+                    onSignInAgain = onSignInAgain,
                     modifier = Modifier.weight(1f)
                 )
             }

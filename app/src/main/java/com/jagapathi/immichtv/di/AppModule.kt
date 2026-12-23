@@ -37,6 +37,7 @@ import com.jagapathi.immichtv.network.AuthInterceptor
 import com.jagapathi.immichtv.network.ImmichApiService
 import com.jagapathi.immichtv.ui.timeline.clearThumbHashCache
 import com.jagapathi.immichtv.ui.video.VideoPlayerFactory
+import com.jagapathi.immichtv.util.MonotonicClock
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -57,6 +58,10 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
+
+    @Provides
+    @Singleton
+    fun provideMonotonicClock(): MonotonicClock = MonotonicClock(SystemClock::elapsedRealtime)
 
     @Provides
     @Singleton
