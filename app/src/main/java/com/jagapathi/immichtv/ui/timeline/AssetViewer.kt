@@ -90,7 +90,8 @@ internal fun AssetViewer(
     videoUrl: (assetId: String) -> String?,
     createPlayer: () -> Player,
     onLoadMonth: (month: Int) -> Unit,
-    onDismiss: (lastPosition: AssetPosition) -> Unit
+    onDismiss: (lastPosition: AssetPosition) -> Unit,
+    onPositionChanged: ((AssetPosition) -> Unit)? = null
 ) {
     val context = LocalPlatformContext.current
     val imageLoader = remember(context) { SingletonImageLoader.get(context) }
@@ -142,6 +143,9 @@ internal fun AssetViewer(
 
     LaunchedEffect(layout.assetCount) {
         if (layout.assetCount == 0) onDismiss(position)
+    }
+    LaunchedEffect(position) {
+        onPositionChanged?.invoke(position)
     }
     LaunchedEffect(position.month, asset == null) {
         if (asset == null) onLoadMonth(position.month)

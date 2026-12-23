@@ -585,4 +585,122 @@ class ImmichApiServiceTest {
         assertNull(person.thumbnailPath)
         assertNull(person.birthDate)
     }
+
+    @Test
+    fun `favorites timeline query sends isFavorite, visibility, and withStacked`() = runBlocking {
+        var captured: HttpRequestData? = null
+        val client = jsonClient { request ->
+            captured = request
+            respond("""[{"timeBucket": "2025-01-01", "count": 4}]""", HttpStatusCode.OK, jsonHeaders)
+        }
+
+        val buckets = ImmichApiService(client, mockConfig).getTimeBuckets(TimelineQuery.Favorites)
+
+        assertEquals(listOf(TimeBucketDto("2025-01-01", 4)), buckets)
+        assertEquals(
+            mapOf(
+                "isFavorite" to listOf("true"),
+                "visibility" to listOf("timeline"),
+                "withStacked" to listOf("true")
+            ),
+            captured!!.url.parameters.entries().associate { it.key to it.value }
+        )
+    }
+
+    @Test
+    fun `getMemories sends ISO instant parameter and omits it when null`() = runBlocking {
+        val captured = mutableListOf<HttpRequestData>()
+        val client = jsonClient { request ->
+            captured += request
+            respond(
+                """[{
+                  "id": "mem-1",
+                  "type": "on_this_day",
+                  "data": {"year": 2023},
+                  "memoryAt": "2023-12-23T00:00:00.000Z",
+                  "assets": [{
+                    "id": "a1",
+                    "type": "IMAGE",
+                    "localDateTime": "2023-12-23T15:30:00.000Z",
+                    "fileCreatedAt": "2023-12-23T10:00:00.000Z",
+                    "isFavorite": true,
+                    "thumbhash": null,
+                    "exifInfo": {"city": "Hyderabad", "country": "India"}
+                  }]
+                }]""",
+                HttpStatusCode.OK,
+                jsonHeaders
+            )
+        }
+        val api = ImmichApiService(client, mockConfig)
+
+        val memories = api.getMemories(Instant.parse("2026-12-23T18:30:00Z"))
+        api.getMemories(forTime = null)
+
+        assertEquals("2026-12-23T18:30:00Z", captured[0].url.parameters["for"])
+        assertEquals("Bearer dummy-token", captured[0].headers[HttpHeaders.Authorization])
+        assertNull(captured[1].url.parameters["for"])
+        val memory = memories.single()
+        assertEquals("mem-1", memory.id)
+        assertEquals(2023, memory.data?.year)
+        assertEquals("a1", memory.assets.single().id)
+        assertEquals("Hyderabad", memory.assets.single().exifInfo?.city)
+    }
+
+    @Test
+    fun `getAssetsByCity, searchSmart, and searchMetadata serialize filters and parse pages`() = runBlocking {
+        val captured = mutableListOf<HttpRequestData>()
+        val client = jsonClient { request ->
+            captured += request
+            val body = when (request.url.encodedPath) {
+                "/api/search/cities" -> """[
+                    {"id": "c1", "type": "IMAGE", "localDateTime": "2024-05-01T10:00:00.000Z",
+                     "exifInfo": {"city": "Tokyo", "state": "Tokyo", "country": "Japan"}}
+                ]"""
+                "/api/search/smart" -> """{
+                    "assets": {
+                        "count": 1, "total": 2, "nextPage": "2", "nextCursor": null,
+                        "items": [{"id": "s1", "type": "VIDEO", "duration": 12000,
+                                   "localDateTime": "2024-06-01T18:00:00.000Z",
+                                   "exifInfo": {"city": "Paris", "country": "France"}}]
+                    }
+                }"""
+                "/api/search/metadata" -> """{
+                    "assets": {
+                        "count": 1, "total": 1, "nextPage": null, "nextCursor": "cur-2",
+                        "items": [{"id": "m1", "type": "IMAGE", "localDateTime": "2024-07-01T09:00:00.000Z"}]
+                    }
+                }"""
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+            respond(body, HttpStatusCode.OK, jsonHeaders)
+        }
+        val api = ImmichApiService(client, mockConfig)
+
+        val cities = api.getAssetsByCity()
+        assertEquals("Tokyo", cities.single().exifInfo?.city)
+
+        val smart = api.searchSmart(query = "sunset", page = 1, size = 50)
+        assertEquals("2", smart.assets.nextPage)
+        assertEquals("s1", smart.assets.items.single().id)
+
+        val metaPage = api.searchMetadata(city = "Tokyo", page = 1, size = 40)
+        assertEquals("cur-2", metaPage.assets.nextCursor)
+        api.searchMetadata(city = "Tokyo", cursor = "cur-2", size = 40)
+
+        val smartBody = (captured[1].body as TextContent).text
+        assertTrue(smartBody.contains("\"query\":\"sunset\""))
+        assertTrue(smartBody.contains("\"visibility\":\"timeline\""))
+        assertTrue(smartBody.contains("\"withExif\":true"))
+
+        val metaPageBody = (captured[2].body as TextContent).text
+        assertTrue(metaPageBody.contains("\"city\":\"Tokyo\""))
+        assertTrue(metaPageBody.contains("\"visibility\":\"timeline\""))
+        assertTrue(metaPageBody.contains("\"page\":1"))
+        assertFalse(metaPageBody.contains("\"cursor\""))
+
+        val metaCursorBody = (captured[3].body as TextContent).text
+        assertTrue(metaCursorBody.contains("\"cursor\":\"cur-2\""))
+        assertFalse(metaCursorBody.contains("\"page\""))
+    }
 }

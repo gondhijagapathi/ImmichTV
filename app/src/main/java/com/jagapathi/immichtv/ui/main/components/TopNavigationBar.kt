@@ -35,8 +35,10 @@ import java.io.File
 
 enum class MainNavItem(@StringRes val titleRes: Int, @DrawableRes val iconRes: Int) {
     Home(R.string.nav_home, R.drawable.ic_home),
+    Favorites(R.string.nav_favorites, R.drawable.ic_favorite),
     Albums(R.string.nav_albums, R.drawable.ic_photo_album),
-    People(R.string.nav_people, R.drawable.ic_group)
+    People(R.string.nav_people, R.drawable.ic_group),
+    Search(R.string.nav_search, R.drawable.ic_search)
 }
 
 /**
@@ -202,7 +204,9 @@ private fun TabContent(item: MainNavItem) {
         Spacer(modifier = Modifier.width(TopBarDefaults.TabItemSpacing))
         Text(
             text = stringResource(item.titleRes),
-            style = MaterialTheme.typography.labelLarge
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

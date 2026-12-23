@@ -117,6 +117,7 @@ fun PhotoTimeline(
     refreshTick: Int = 0,
     onRefreshingChange: (Boolean) -> Unit = {},
     onSignInAgain: (() -> Unit)? = null,
+    suppressAutoRefresh: Boolean = false,
     header: (@Composable () -> Unit)? = null
 ) {
     val viewModel = hiltViewModel<TimelineViewModel, TimelineViewModel.Factory>(
@@ -125,6 +126,7 @@ fun PhotoTimeline(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val currentOnRefreshingChange by rememberUpdatedState(onRefreshingChange)
+    val currentSuppressAutoRefresh by rememberUpdatedState(suppressAutoRefresh)
     var handledRefreshTick by remember { mutableIntStateOf(refreshTick) }
     var isViewerOpen by remember { mutableStateOf(false) }
     var contentHasFocus by remember { mutableStateOf(false) }
@@ -150,7 +152,7 @@ fun PhotoTimeline(
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
-        if (!isViewerOpen) viewModel.refreshIfStale()
+        if (!isViewerOpen && !currentSuppressAutoRefresh) viewModel.refreshIfStale()
     }
 
     Box(
@@ -397,12 +399,30 @@ private fun TimelineContent(
         }
     }
 
+    val hasHeader = header != null
+    var hadHeader by remember { mutableStateOf(hasHeader) }
+    var pendingFocusHeader by remember { mutableStateOf(false) }
+    val headerFocusRequester = remember { FocusRequester() }
+
+    // If a header (such as Memories) arrives asynchronously after the timeline is already anchored
+    // at index 0, LazyColumn shifts the first month to index 1 and hides the header off-screen.
+    // Reveal it immediately when the user is still at the top.
+    LaunchedEffect(hasHeader) {
+        if (hasHeader && !hadHeader && listState.firstVisibleItemIndex <= 1 && listState.firstVisibleItemScrollOffset == 0) {
+            listState.scrollToItem(0)
+        }
+        hadHeader = hasHeader
+    }
+
     val isScrolledDown by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
-    // Back from deep in the timeline returns to the newest photos, as on other TV apps.
+    // Back from deep in the timeline returns to the top, as on other TV apps.
     BackHandler(enabled = isScrolledDown && viewerPosition == null) {
         scope.launch {
             listState.scrollToItem(0)
-            if (currentLayout.assetCount > 0) {
+            if (hasHeader) {
+                // Focus the header at index 0 so firstVisibleItemIndex stays 0 and a second Back exits.
+                pendingFocusHeader = true
+            } else if (currentLayout.assetCount > 0) {
                 val first = currentLayout.coerce(AssetPosition(0, 0))
                 val firstRow = currentLayout.rowIndexOf(first)
                 if (firstRow != null) {
@@ -440,9 +460,21 @@ private fun TimelineContent(
             ) {
                 if (header != null) {
                     item(key = HeaderKey, contentType = HeaderKey) {
-                        // Rows inside the header scroll the usual way.
-                        CompositionLocalProvider(LocalBringIntoViewSpec provides defaultBringIntoViewSpec) {
-                            header()
+                        if (pendingFocusHeader) {
+                            LaunchedEffect(Unit) {
+                                headerFocusRequester.tryRequestFocus()
+                                pendingFocusHeader = false
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .focusRequester(headerFocusRequester)
+                                .focusRestorer()
+                        ) {
+                            // Rows inside the header scroll the usual way.
+                            CompositionLocalProvider(LocalBringIntoViewSpec provides defaultBringIntoViewSpec) {
+                                header()
+                            }
                         }
                     }
                 }
