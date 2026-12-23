@@ -72,6 +72,8 @@ fun HomeTimelineScreen(
 
     activeMemory?.let { memory ->
         val viewerLayout = remember(memory) { memory.toViewerLayout() }
+        val viewerPreferences by memoriesViewModel.viewerPreferences.collectAsStateWithLifecycle()
+        val slideshowPreferences by memoriesViewModel.slideshowPreferences.collectAsStateWithLifecycle()
         AssetViewer(
             layout = viewerLayout,
             startPosition = AssetPosition(0, 0),
@@ -85,7 +87,13 @@ fun HomeTimelineScreen(
                 val closedId = memory.id
                 activeMemory = null
                 refocusMemoryId = closedId
-            }
+            },
+            fullsizeUrl = memoriesViewModel::fullsizeUrl,
+            viewerPreferences = viewerPreferences,
+            slideshowPreferences = slideshowPreferences,
+            onUpdateSlideshowPreferences = memoriesViewModel::updateSlideshowPreferences,
+            loadAssetInfo = memoriesViewModel::loadAssetInfo,
+            loadStack = memoriesViewModel::loadStack
         )
     }
 }

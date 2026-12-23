@@ -78,6 +78,8 @@ fun PlaceScreen(
                         )
                     }
                 } else {
+                    val viewerPreferences by viewModel.viewerPreferences.collectAsStateWithLifecycle()
+                    val slideshowPreferences by viewModel.slideshowPreferences.collectAsStateWithLifecycle()
                     AssetResultGrid(
                         assets = current.assets,
                         apiBaseUrl = current.apiBaseUrl,
@@ -92,6 +94,12 @@ fun PlaceScreen(
                         onLoadMore = viewModel::loadMore,
                         onSignInAgain = onSignInAgain,
                         requestInitialFocus = true,
+                        fullsizeUrl = viewModel::fullsizeUrl,
+                        viewerPreferences = viewerPreferences,
+                        slideshowPreferences = slideshowPreferences,
+                        onUpdateSlideshowPreferences = viewModel::updateSlideshowPreferences,
+                        loadAssetInfo = viewModel::loadAssetInfo,
+                        loadStack = viewModel::loadStack,
                         modifier = Modifier.weight(1f)
                     )
                 }

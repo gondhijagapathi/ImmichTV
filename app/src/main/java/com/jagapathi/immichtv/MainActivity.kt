@@ -114,7 +114,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == Intent.ACTION_MAIN) {
+        // Enforce profile picker / PIN on both launcher relaunches (ACTION_MAIN) and external
+        // component launches with no action (such as Android TV's DreamService settingsActivity).
+        if (intent.action == Intent.ACTION_MAIN || intent.action == null) {
             relaunchTick.value++
         }
     }

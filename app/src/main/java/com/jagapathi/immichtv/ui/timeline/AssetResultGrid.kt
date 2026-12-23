@@ -103,7 +103,13 @@ fun AssetResultGrid(
     onLoadMore: () -> Unit = {},
     onSignInAgain: (() -> Unit)? = null,
     requestInitialFocus: Boolean = false,
-    onViewerOpenChange: (Boolean) -> Unit = {}
+    onViewerOpenChange: (Boolean) -> Unit = {},
+    fullsizeUrl: ((assetId: String) -> String?)? = null,
+    viewerPreferences: com.jagapathi.immichtv.data.ViewerPreferences = com.jagapathi.immichtv.data.ViewerPreferences(),
+    slideshowPreferences: com.jagapathi.immichtv.data.SlideshowPreferences = com.jagapathi.immichtv.data.SlideshowPreferences(),
+    onUpdateSlideshowPreferences: (((com.jagapathi.immichtv.data.SlideshowPreferences) -> com.jagapathi.immichtv.data.SlideshowPreferences) -> Unit)? = null,
+    loadAssetInfo: (suspend (assetId: String) -> com.jagapathi.immichtv.model.ImmichAssetDetailDto)? = null,
+    loadStack: (suspend (stackId: String) -> List<TimelineAsset>)? = null
 ) {
     val columns = TimelineDefaults.Columns
     val rowCount = remember(assets.size) { (assets.size + columns - 1) / columns }
@@ -364,7 +370,13 @@ fun AssetResultGrid(
             onDismiss = { last ->
                 viewerStartIndex = null
                 focusIndex(last.index)
-            }
+            },
+            fullsizeUrl = fullsizeUrl,
+            viewerPreferences = viewerPreferences,
+            slideshowPreferences = slideshowPreferences,
+            onUpdateSlideshowPreferences = onUpdateSlideshowPreferences,
+            loadAssetInfo = loadAssetInfo,
+            loadStack = loadStack
         )
     }
 }

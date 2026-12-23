@@ -241,6 +241,16 @@ class TimelineLayout(
     /** Where [position] falls on the whole timeline, counting from 0. */
     fun overallIndexOf(position: AssetPosition): Int = assetsBefore[position.month] + position.index
 
+    /** Maps a 0-based overall asset index back to its [AssetPosition], or null if out of bounds. */
+    fun positionAtOverallIndex(overallIndex: Int): AssetPosition? {
+        if (overallIndex !in 0 until assetCount || months.isEmpty()) return null
+        var month = indexBucket(assetsBefore, overallIndex).coerceAtLeast(0)
+        while (month < months.size && months[month].size == 0) month++
+        if (month >= months.size) return null
+        val localIndex = overallIndex - assetsBefore[month]
+        return if (localIndex in 0 until months[month].size) AssetPosition(month, localIndex) else null
+    }
+
     /** Finds the tiles above and below each other, for moving focus up and down the grid. */
     internal fun gridRows(): GridRows<AssetPosition> = cachedGridRows
 

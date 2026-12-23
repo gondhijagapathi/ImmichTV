@@ -3,8 +3,10 @@ package com.jagapathi.immichtv.ui.timeline
 import androidx.compose.runtime.Immutable
 import com.jagapathi.immichtv.model.ImmichAssetDto
 import com.jagapathi.immichtv.model.TimeBucketAssetsDto
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import java.time.DateTimeException
 import java.time.LocalDateTime
@@ -30,10 +32,16 @@ data class TimelineAsset(
     /** Base64 [ThumbHash][com.jagapathi.immichtv.util.ThumbHash] placeholder, if the server made one. */
     val thumbhash: String?,
     val city: String?,
-    val country: String?
+    val country: String?,
+    /** Companion motion video asset ID for iOS Live Photos / Android Motion Photos, if present. */
+    val livePhotoVideoId: String? = null,
+    /** Stack ID when this asset is the primary item of a stack of 2+ assets. */
+    val stackId: String? = null,
+    /** Total number of assets in the stack when [stackId] is non-null, else 0. */
+    val stackCount: Int = 0
 )
 
-/** Converts an [ImmichAssetDto] from memories or search into a viewable [TimelineAsset]. */
+/** Converts an [ImmichAssetDto] from memories, search, or stacks into a viewable [TimelineAsset]. */
 fun ImmichAssetDto.toTimelineAsset(): TimelineAsset? {
     if (!isTimelineVisible) return null
     if (type.equals("AUDIO", ignoreCase = true) || type.equals("OTHER", ignoreCase = true)) return null
@@ -41,6 +49,7 @@ fun ImmichAssetDto.toTimelineAsset(): TimelineAsset? {
         ?: fileCreatedAt?.let(::parseUtcDateTime)
         ?: return null
     val isImage = !type.equals("VIDEO", ignoreCase = true)
+    val validStack = stack?.takeIf { it.id.isNotBlank() && it.assetCount > 1 }
     return TimelineAsset(
         id = id,
         takenAt = takenAt,
@@ -49,7 +58,10 @@ fun ImmichAssetDto.toTimelineAsset(): TimelineAsset? {
         duration = if (isImage) null else parseDuration(duration),
         thumbhash = thumbhash?.takeIf { it.isNotBlank() },
         city = exifInfo?.city?.takeIf { it.isNotBlank() },
-        country = exifInfo?.country?.takeIf { it.isNotBlank() }
+        country = exifInfo?.country?.takeIf { it.isNotBlank() },
+        livePhotoVideoId = if (isImage) livePhotoVideoId?.takeIf { it.isNotBlank() } else null,
+        stackId = validStack?.id,
+        stackCount = validStack?.assetCount ?: 0
     )
 }
 
@@ -100,6 +112,12 @@ fun TimeBucketAssetsDto.toTimelineAssets(): List<TimelineAsset> {
             }
         }
         val image = if (i < isImage.size) isImage[i] else true
+        val livePhotoId = if (image && i < livePhotoVideoId.size) {
+            livePhotoVideoId[i]?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val stackTuple = if (i < stack.size) parseStackTuple(stack[i]) else null
         result.add(
             TimelineAsset(
                 id = id[i],
@@ -109,11 +127,22 @@ fun TimeBucketAssetsDto.toTimelineAssets(): List<TimelineAsset> {
                 duration = if (image || i >= duration.size) null else parseDuration(duration[i]),
                 thumbhash = if (i < thumbhash.size) thumbhash[i] else null,
                 city = if (i < city.size) city[i] else null,
-                country = if (i < country.size) country[i] else null
+                country = if (i < country.size) country[i] else null,
+                livePhotoVideoId = livePhotoId,
+                stackId = stackTuple?.first,
+                stackCount = stackTuple?.second ?: 0
             )
         )
     }
     return result
+}
+
+/** Parses an Immich time-bucket stack tuple (`[stackId, assetCount]`) if it represents 2+ assets. */
+internal fun parseStackTuple(tuple: JsonArray?): Pair<String, Int>? {
+    if (tuple == null || tuple.size < 2) return null
+    val stackId = (tuple[0] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+    val assetCount = (tuple[1] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.takeIf { it > 1 } ?: return null
+    return stackId to assetCount
 }
 
 /** Reads a UTC timestamp that may or may not carry an offset (`...10:00:00` or `...10:00:00Z`). */

@@ -23,6 +23,8 @@ data class ImmichAssetDto(
     /** Milliseconds on Immich v3+ or `H:MM:SS.ffffff` string on older servers; null for images. */
     val duration: JsonPrimitive? = null,
     val thumbhash: String? = null,
+    val livePhotoVideoId: String? = null,
+    val stack: ImmichAssetStackDto? = null,
     val exifInfo: ImmichExifInfoDto? = null
 ) {
     /** True when the asset is safe to display on a shared TV (not trashed, archived, locked, or hidden). */

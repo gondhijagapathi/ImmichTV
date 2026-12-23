@@ -67,10 +67,13 @@ sealed interface SearchResultsUiState {
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val apiService: ImmichApiService,
-    repository: PreferenceRepository,
+    private val repository: PreferenceRepository,
     private val videoPlayerFactory: VideoPlayerFactory,
     private val clock: MonotonicClock = MonotonicClock(SystemClock::elapsedRealtime)
 ) : ViewModel() {
+
+    val viewerPreferences = repository.viewerPreferences
+    val slideshowPreferences = repository.slideshowPreferences
 
     private val _query = MutableStateFlow("")
     val query = _query.asStateFlow()
@@ -445,11 +448,32 @@ class SearchViewModel @Inject constructor(
         return parsed
     }
 
+    fun updateSlideshowPreferences(transform: (com.jagapathi.immichtv.data.SlideshowPreferences) -> com.jagapathi.immichtv.data.SlideshowPreferences) {
+        viewModelScope.launch {
+            try {
+                repository.updateSlideshowPreferences(transform)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't save slideshow preferences", e)
+            }
+        }
+    }
+
+    suspend fun loadAssetInfo(assetId: String): com.jagapathi.immichtv.model.ImmichAssetDetailDto =
+        apiService.getAssetInfo(assetId)
+
+    suspend fun loadStack(stackId: String): List<TimelineAsset> =
+        apiService.getStack(stackId).assets.mapNotNull { it.toTimelineAsset() }
+
     fun thumbnailUrl(assetId: String): String? =
         searchApiBaseUrl()?.let { "$it/assets/$assetId/thumbnail?size=${ThumbnailSize.Thumbnail.value}" }
 
     fun previewUrl(assetId: String): String? =
         searchApiBaseUrl()?.let { "$it/assets/$assetId/thumbnail?size=${ThumbnailSize.Preview.value}" }
+
+    fun fullsizeUrl(assetId: String): String? =
+        searchApiBaseUrl()?.let { "$it/assets/$assetId/thumbnail?size=${ThumbnailSize.Fullsize.value}" }
 
     fun videoUrl(assetId: String): String? =
         searchApiBaseUrl()?.let { "$it/assets/$assetId/video/playback" }

@@ -592,6 +592,8 @@ private fun TimelineContent(
     }
 
     viewerPosition?.let { start ->
+        val viewerPreferences by viewModel.viewerPreferences.collectAsStateWithLifecycle()
+        val slideshowPreferences by viewModel.slideshowPreferences.collectAsStateWithLifecycle()
         AssetViewer(
             layout = layout,
             startPosition = start,
@@ -604,7 +606,13 @@ private fun TimelineContent(
             onDismiss = { last ->
                 viewerPosition = null
                 focusTile(last)
-            }
+            },
+            fullsizeUrl = viewModel::fullsizeUrl,
+            viewerPreferences = viewerPreferences,
+            slideshowPreferences = slideshowPreferences,
+            onUpdateSlideshowPreferences = viewModel::updateSlideshowPreferences,
+            loadAssetInfo = viewModel::loadAssetInfo,
+            loadStack = viewModel::loadStack
         )
     }
 }

@@ -1,6 +1,7 @@
 package com.jagapathi.immichtv.network
 
 import com.jagapathi.immichtv.model.ImmichAlbumDto
+import com.jagapathi.immichtv.model.ImmichAssetDetailDto
 import com.jagapathi.immichtv.model.ImmichAssetDto
 import com.jagapathi.immichtv.model.ImmichCredentials
 import com.jagapathi.immichtv.model.ImmichLoginRequestDto
@@ -12,6 +13,7 @@ import com.jagapathi.immichtv.model.ImmichPersonResponseDto
 import com.jagapathi.immichtv.model.ImmichPersonStatisticsDto
 import com.jagapathi.immichtv.model.ImmichSearchResponseDto
 import com.jagapathi.immichtv.model.ImmichSmartSearchRequestDto
+import com.jagapathi.immichtv.model.ImmichStackDto
 import com.jagapathi.immichtv.model.ImmichUserDto
 import com.jagapathi.immichtv.model.TimeBucketAssetsDto
 import com.jagapathi.immichtv.model.TimeBucketDto
@@ -252,8 +254,12 @@ class ImmichApiService(
     }
 
     /** Lists the months that have assets matching [query], newest first. */
-    suspend fun getTimeBuckets(query: TimelineQuery): List<TimeBucketDto> {
-        val creds = requireCredentials()
+    suspend fun getTimeBuckets(
+        query: TimelineQuery,
+        serverUrl: String? = null,
+        accessToken: String? = null
+    ): List<TimeBucketDto> {
+        val creds = requireCredentials(serverUrl, accessToken)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "timeline/buckets")) {
                 bearerAuth(creds.accessToken)
@@ -263,8 +269,13 @@ class ImmichApiService(
     }
 
     /** Fetches the assets of one month, newest first. [timeBucket] comes from [getTimeBuckets]. */
-    suspend fun getTimeBucket(timeBucket: String, query: TimelineQuery): TimeBucketAssetsDto {
-        val creds = requireCredentials()
+    suspend fun getTimeBucket(
+        timeBucket: String,
+        query: TimelineQuery,
+        serverUrl: String? = null,
+        accessToken: String? = null
+    ): TimeBucketAssetsDto {
+        val creds = requireCredentials(serverUrl, accessToken)
         return withContext(Dispatchers.IO) {
             client.get(getFullUrl(creds.serverUrl, "timeline/bucket")) {
                 bearerAuth(creds.accessToken)
@@ -283,6 +294,26 @@ class ImmichApiService(
         if (query.withPartners) parameter("withPartners", true)
         if (query.withStacked) parameter("withStacked", true)
         parameter("order", query.order)
+    }
+
+    /** Fetches full EXIF, stack, and tagged-people metadata for a single asset. */
+    suspend fun getAssetInfo(id: String): ImmichAssetDetailDto {
+        val creds = requireCredentials()
+        return withContext(Dispatchers.IO) {
+            client.get(getFullUrl(creds.serverUrl, "assets/$id")) {
+                bearerAuth(creds.accessToken)
+            }.body()
+        }
+    }
+
+    /** Fetches all assets belonging to a stack (`GET /api/stacks/{id}`). */
+    suspend fun getStack(id: String): ImmichStackDto {
+        val creds = requireCredentials()
+        return withContext(Dispatchers.IO) {
+            client.get(getFullUrl(creds.serverUrl, "stacks/$id")) {
+                bearerAuth(creds.accessToken)
+            }.body()
+        }
     }
 
     /**
@@ -384,7 +415,10 @@ class ImmichApiService(
         Thumbnail("thumbnail"),
 
         /** Large enough to fill a screen (1440px by default). */
-        Preview("preview")
+        Preview("preview"),
+
+        /** Full-resolution generated image for 4K TV displays. */
+        Fullsize("fullsize")
     }
 
     companion object {

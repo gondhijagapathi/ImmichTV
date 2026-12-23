@@ -321,4 +321,23 @@ class TimelineLayoutTest {
         assertEquals(AssetPosition(1, 0), layout.coerce(AssetPosition(0, 0)))
         assertEquals(0f, layout.monthTops[1], 0f)
     }
+
+    @Test
+    fun `positionAtOverallIndex maps every overall index cleanly across empty and non-empty months`() {
+        val empty1 = TimelineMonth("2024-07-01", YearMonth.of(2024, 7), count = 0, assets = emptyList())
+        val empty2 = TimelineMonth("2024-04-15", YearMonth.of(2024, 4), count = 0, assets = emptyList())
+        val empty3 = TimelineMonth("2024-03-01", YearMonth.of(2024, 3), count = 0, assets = emptyList())
+        val layout = TimelineLayout(listOf(empty1, may, empty2, april, empty3), columns = 7)
+
+        assertEquals(may.size + april.size, layout.assetCount)
+        assertEquals(null, layout.positionAtOverallIndex(-1))
+        assertEquals(null, layout.positionAtOverallIndex(layout.assetCount))
+        for (i in 0 until layout.assetCount) {
+            val pos = layout.positionAtOverallIndex(i)
+            assertTrue("Expected non-null position for $i", pos != null)
+            assertEquals(i, layout.overallIndexOf(pos!!))
+        }
+        assertEquals(AssetPosition(1, 0), layout.positionAtOverallIndex(0))
+        assertEquals(AssetPosition(3, 0), layout.positionAtOverallIndex(may.size))
+    }
 }

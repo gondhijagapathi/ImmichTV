@@ -216,4 +216,51 @@ class TimelineAssetTest {
         assertNull(rows.above(cell = 2, column = 2))
         assertNull(rows.below(cell = 8, column = 1))
     }
+
+    @Test
+    fun `parses livePhotoVideoId and stack tuples from time buckets and asset DTOs`() {
+        val bucket = TimeBucketAssetsDto(
+            id = listOf("live1", "stack1", "stack2", "vid1"),
+            fileCreatedAt = List(4) { "2024-08-15T10:00:00.000" },
+            localOffsetHours = List(4) { 0.0 },
+            isImage = listOf(true, true, true, false),
+            isFavorite = List(4) { false },
+            livePhotoVideoId = listOf("clip-1", null, "", "ignored-on-video"),
+            stack = listOf(
+                null,
+                kotlinx.serialization.json.buildJsonArray {
+                    add(kotlinx.serialization.json.JsonPrimitive("stk-1"))
+                    add(kotlinx.serialization.json.JsonPrimitive(3))
+                },
+                kotlinx.serialization.json.buildJsonArray {
+                    add(kotlinx.serialization.json.JsonPrimitive("stk-2"))
+                    add(kotlinx.serialization.json.JsonPrimitive("4"))
+                },
+                kotlinx.serialization.json.buildJsonArray {
+                    add(kotlinx.serialization.json.JsonPrimitive("stk-single"))
+                    add(kotlinx.serialization.json.JsonPrimitive(1))
+                }
+            )
+        )
+        val assets = bucket.toTimelineAssets()
+        assertEquals("clip-1", assets[0].livePhotoVideoId)
+        assertNull(assets[0].stackId)
+        assertEquals("stk-1", assets[1].stackId)
+        assertEquals(3, assets[1].stackCount)
+        assertEquals("stk-2", assets[2].stackId)
+        assertEquals(4, assets[2].stackCount)
+        assertNull(assets[3].livePhotoVideoId)
+        assertNull(assets[3].stackId)
+
+        val dtoAsset = com.jagapathi.immichtv.model.ImmichAssetDto(
+            id = "dto1",
+            type = "IMAGE",
+            localDateTime = "2024-08-15T10:00:00.000Z",
+            livePhotoVideoId = "clip-dto",
+            stack = com.jagapathi.immichtv.model.ImmichAssetStackDto(id = "stk-dto", assetCount = 2)
+        ).toTimelineAsset()!!
+        assertEquals("clip-dto", dtoAsset.livePhotoVideoId)
+        assertEquals("stk-dto", dtoAsset.stackId)
+        assertEquals(2, dtoAsset.stackCount)
+    }
 }

@@ -336,4 +336,108 @@ class PreferenceRepositoryTest {
         withTimeout(5_000) { ready.join() }
         assertEquals(listOf("loaded"), order)
     }
+
+    @Test
+    fun `viewer, slideshow, and screensaver preferences persist and enforce PIN and profile deletion safety`() = runBlocking {
+        val p1 = UserProfile("u1", "Alice", null, ImmichCredentials("https://a.local", "tok-a"))
+        val p2 = UserProfile("u2", "Bob", null, ImmichCredentials("https://b.local", "tok-b"))
+        repository.saveProfile(p1, setActive = true)
+        repository.saveProfile(p2)
+
+        repository.updateViewerPreferences { it.copy(photoQuality = PhotoQuality.Fullsize, autoPlayLivePhotos = false) }
+        repository.updateSlideshowPreferences { it.copy(intervalSeconds = 27, shuffle = true, showClock = true) }
+        repository.updateScreensaverPreferences {
+            it.copy(
+                enabled = true,
+                profileId = p1.id,
+                source = ScreensaverSource.Recent,
+                intervalSeconds = 12
+            )
+        }
+        repository.updateScreensaverPreferences { it.copy(allowWhenPinLocked = true) }
+
+        // Intervals snap to SupportedIntervals (27 -> 30, 12 -> 10).
+        assertEquals(PhotoQuality.Fullsize, repository.viewerPreferences.value.photoQuality)
+        assertFalse(repository.viewerPreferences.value.autoPlayLivePhotos)
+        assertEquals(30, repository.slideshowPreferences.value.intervalSeconds)
+        assertTrue(repository.slideshowPreferences.value.shuffle)
+        assertTrue(repository.screensaverPreferences.value.enabled)
+        assertEquals(p1.id, repository.screensaverPreferences.value.profileId)
+        assertEquals(10, repository.screensaverPreferences.value.intervalSeconds)
+        assertTrue(repository.screensaverPreferences.value.allowWhenPinLocked)
+
+        // Setting a PIN on the screensaver's bound profile immediately revokes allowWhenPinLocked.
+        repository.setProfilePin(p1.id, ProfilePin.create("1234", iterations = 1_000))
+        assertFalse(repository.screensaverPreferences.value.allowWhenPinLocked)
+        assertTrue(repository.screensaverPreferences.value.enabled)
+
+        // Preferences survive restart.
+        val restarted = restart()
+        restarted.isLoaded.await { it }
+        assertEquals(PhotoQuality.Fullsize, restarted.viewerPreferences.value.photoQuality)
+        assertEquals(30, restarted.slideshowPreferences.value.intervalSeconds)
+        assertEquals(ScreensaverSource.Recent, restarted.screensaverPreferences.value.source)
+        assertFalse(restarted.screensaverPreferences.value.allowWhenPinLocked)
+
+        // Deleting the bound profile disables and clears the screensaver binding.
+        restarted.deleteProfile(p1.id)
+        assertFalse(restarted.screensaverPreferences.value.enabled)
+        assertNull(restarted.screensaverPreferences.value.profileId)
+        assertFalse(restarted.screensaverPreferences.value.allowWhenPinLocked)
+    }
+
+    @Test
+    fun `screensaver rejects missing profile, resets PIN bypass on profile switch, and survives legacy upgrades`() = runBlocking {
+        val p1 = UserProfile("u1", "Alice", null, ImmichCredentials("https://a.local", "tok-a"), userId = "immich-1")
+        val p2 = UserProfile("u2", "Bob", null, ImmichCredentials("https://b.local", "tok-b"), userId = "immich-2")
+        repository.saveProfile(p1, setActive = true)
+        repository.saveProfile(p2)
+
+        // Missing or null profileId forces enabled = false and allowWhenPinLocked = false.
+        repository.updateScreensaverPreferences { it.copy(enabled = true, profileId = "missing", allowWhenPinLocked = true) }
+        assertFalse(repository.screensaverPreferences.value.enabled)
+        assertNull(repository.screensaverPreferences.value.profileId)
+        assertFalse(repository.screensaverPreferences.value.allowWhenPinLocked)
+
+        // Initial profile binding starts with allowWhenPinLocked = false; explicit opt-in enables it;
+        // switching screensaver profileId revokes allowWhenPinLocked immediately.
+        repository.updateScreensaverPreferences { it.copy(enabled = true, profileId = p1.id, allowWhenPinLocked = true) }
+        assertFalse(repository.screensaverPreferences.value.allowWhenPinLocked)
+        repository.updateScreensaverPreferences { it.copy(allowWhenPinLocked = true) }
+        assertTrue(repository.screensaverPreferences.value.allowWhenPinLocked)
+        repository.updateScreensaverPreferences { it.copy(enabled = true, profileId = p2.id, allowWhenPinLocked = true) }
+        assertEquals(p2.id, repository.screensaverPreferences.value.profileId)
+        assertFalse(repository.screensaverPreferences.value.allowWhenPinLocked)
+
+        // clearCredentials() removes active p1 without touching p2's screensaver binding.
+        repository.clearCredentials()
+        assertTrue(repository.screensaverPreferences.value.enabled)
+        assertEquals(p2.id, repository.screensaverPreferences.value.profileId)
+
+        // Legacy profile ID upgrade migrates screensaver.profileId to the new canonical ID.
+        val upgradedP2 = p2.copy(id = UserProfile.idFor("https://b.local", "immich-2"))
+        repository.saveProfile(upgradedP2, setActive = true)
+        assertEquals(upgradedP2.id, repository.screensaverPreferences.value.profileId)
+
+        // clearCredentials() on the bound profile clears its screensaver binding.
+        repository.clearCredentials()
+        assertFalse(repository.screensaverPreferences.value.enabled)
+        assertNull(repository.screensaverPreferences.value.profileId)
+    }
+
+    @Test
+    fun `pre-PR encrypted AppSettings JSON upgrades with safe viewer, slideshow, and screensaver defaults`() = runBlocking {
+        val cipher = AesGcmCipher(keyProvider = { key })
+        val legacyJson = """{"profiles":[],"activeProfileId":null,"theme":"Dark"}"""
+        settingsFile.writeBytes(cipher.encrypt(legacyJson.encodeToByteArray()))
+
+        val upgraded = restart()
+        upgraded.isLoaded.await { it }
+        assertEquals(AppTheme.Dark, upgraded.theme.value)
+        assertEquals(PhotoQuality.Preview, upgraded.viewerPreferences.value.photoQuality)
+        assertTrue(upgraded.viewerPreferences.value.autoPlayLivePhotos)
+        assertEquals(SlideshowPreferences.DEFAULT_INTERVAL_SECONDS, upgraded.slideshowPreferences.value.intervalSeconds)
+        assertFalse(upgraded.screensaverPreferences.value.enabled)
+        assertFalse(upgraded.screensaverPreferences.value.allowWhenPinLocked)
+    }
 }
