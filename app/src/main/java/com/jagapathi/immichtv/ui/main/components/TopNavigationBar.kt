@@ -23,6 +23,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.tv.material3.*
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.ui.components.ProfileAvatar
+import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import java.io.File
 
 enum class MainNavItem(@StringRes val titleRes: Int, @DrawableRes val iconRes: Int) {
@@ -275,7 +276,7 @@ private fun UtilityActions(
                 ) {
                     val firstItemFocus = remember { FocusRequester() }
                     LaunchedEffect(showProfileMenu) {
-                        if (showProfileMenu) runCatching { firstItemFocus.requestFocus() }
+                        if (showProfileMenu) firstItemFocus.tryRequestFocus()
                     }
 
                     if (!profileName.isNullOrBlank()) {

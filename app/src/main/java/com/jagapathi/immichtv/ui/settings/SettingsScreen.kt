@@ -45,6 +45,7 @@ import com.jagapathi.immichtv.ui.components.rememberAvatarFile
 import com.jagapathi.immichtv.ui.components.SetPinDialog
 import com.jagapathi.immichtv.ui.components.lockoutSeconds
 import com.jagapathi.immichtv.ui.components.toMessage
+import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import java.io.File
 
 enum class SettingsCategory(
@@ -74,7 +75,7 @@ fun SettingsScreen(
     var previousHasPin by remember { mutableStateOf(activeProfile?.hasPin) }
     var pendingPinRefocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { runCatching { categoryFocusRequesters.getValue(selectedCategory).requestFocus() } }
+    LaunchedEffect(Unit) { categoryFocusRequesters.getValue(selectedCategory).tryRequestFocus() }
     BackHandler(onBack = onBackClick)
 
     // When setting or removing a PIN replaces the focused button, move focus to the new primary
@@ -89,7 +90,7 @@ fun SettingsScreen(
             pendingPinRefocus = false
         } else if (pendingPinRefocus && pinDialog == null) {
             pendingPinRefocus = false
-            runCatching { primaryPinActionFocus.requestFocus() }
+            primaryPinActionFocus.tryRequestFocus()
         }
     }
 

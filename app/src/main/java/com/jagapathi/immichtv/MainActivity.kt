@@ -1,11 +1,14 @@
 package com.jagapathi.immichtv
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -19,6 +22,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import com.jagapathi.immichtv.data.AppSettings
 import com.jagapathi.immichtv.data.PreferenceRepository
+import com.jagapathi.immichtv.network.needsLocalNetworkPermission
 import com.jagapathi.immichtv.ui.navigation.Auth
 import com.jagapathi.immichtv.ui.navigation.Main
 import com.jagapathi.immichtv.ui.navigation.NavGraph
@@ -35,6 +39,8 @@ class MainActivity : ComponentActivity() {
     lateinit var repository: PreferenceRepository
 
     private val relaunchTick = MutableStateFlow(0)
+    private val requestLocalNetworkPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     @OptIn(ExperimentalTvMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,6 +52,14 @@ class MainActivity : ComponentActivity() {
             // recompose the root theme and navigation host.
             val isLoaded by repository.isLoaded.collectAsStateWithLifecycle()
             if (!isLoaded) return@setContent
+            LaunchedEffect(Unit) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+                    val profiles = repository.settings.value?.profiles.orEmpty()
+                    if (profiles.any { needsLocalNetworkPermission(it.credentials.serverUrl) }) {
+                        requestLocalNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                    }
+                }
+            }
             val theme by repository.theme.collectAsStateWithLifecycle()
             // Decided once: later logins, profile switches, and logouts navigate explicitly.
             // Open directly when a single unlocked profile is active; otherwise show the picker.

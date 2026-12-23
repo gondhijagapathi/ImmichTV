@@ -55,6 +55,7 @@ import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.jagapathi.immichtv.R
+import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import com.jagapathi.immichtv.ui.video.VideoSurfaceView
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -149,7 +150,7 @@ internal fun VideoControls(
     var nextFocused by remember { mutableStateOf(false) }
     if (requestFocus) {
         LaunchedEffect(Unit) {
-            runCatching { playFocusRequester.requestFocus() }
+            playFocusRequester.tryRequestFocus()
             onFocusRequested()
         }
     }
@@ -158,7 +159,7 @@ internal fun VideoControls(
         if ((!hasPrevious && previousFocused) || (!hasNext && nextFocused)) {
             if (!hasPrevious) previousFocused = false
             if (!hasNext) nextFocused = false
-            runCatching { playFocusRequester.requestFocus() }
+            playFocusRequester.tryRequestFocus()
         }
     }
 

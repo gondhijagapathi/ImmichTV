@@ -101,9 +101,7 @@ fun PinEntryDialog(
 
     LaunchedEffect(isLockedOut, errorVersion, isBusy) {
         if (isBusy) return@LaunchedEffect
-        runCatching {
-            if (isLockedOut) fallbackFocus.requestFocus() else firstDigitFocus.requestFocus()
-        }
+        (if (isLockedOut) fallbackFocus else firstDigitFocus).tryRequestFocus()
     }
 
     fun appendDigit(digit: Char) {
@@ -118,14 +116,14 @@ fun PinEntryDialog(
     fun clearPin(moveFocusToKeypad: Boolean) {
         if (!keypadEnabled || pin.isEmpty()) return
         pin = ""
-        if (moveFocusToKeypad) runCatching { firstDigitFocus.requestFocus() }
+        if (moveFocusToKeypad) firstDigitFocus.tryRequestFocus()
     }
 
     fun removeLastDigit(moveFocusWhenEmpty: Boolean = false) {
         if (!keypadEnabled || pin.isEmpty()) return
         val next = pin.dropLast(1)
         pin = next
-        if (moveFocusWhenEmpty && next.isEmpty()) runCatching { firstDigitFocus.requestFocus() }
+        if (moveFocusWhenEmpty && next.isEmpty()) firstDigitFocus.tryRequestFocus()
     }
 
     val displayedError = when {

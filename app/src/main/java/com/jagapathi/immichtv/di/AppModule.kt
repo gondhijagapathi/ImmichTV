@@ -5,7 +5,7 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.datastore.core.DataStore
-import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.FileStorage
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.dataStoreFile
 import androidx.media3.common.AudioAttributes
@@ -63,17 +63,21 @@ object AppModule {
     fun provideSettingsDataStore(
         @ApplicationContext context: Context
     ): DataStore<AppSettings> {
-        return DataStoreFactory.create(
-            serializer = AppSettingsSerializer(
-                AesGcmCipher(
-                    keyProvider = { AesGcmCipher.androidKeystoreKey(SETTINGS_KEY_ALIAS) },
-                    resetKey = { AesGcmCipher.deleteAndroidKeystoreKey(SETTINGS_KEY_ALIAS) }
-                )
+        return DataStore.Builder(
+            storage = FileStorage(
+                serializer = AppSettingsSerializer(
+                    AesGcmCipher(
+                        keyProvider = { AesGcmCipher.androidKeystoreKey(SETTINGS_KEY_ALIAS) },
+                        resetKey = { AesGcmCipher.deleteAndroidKeystoreKey(SETTINGS_KEY_ALIAS) }
+                    )
+                ),
+                produceFile = { context.dataStoreFile(SETTINGS_FILE_NAME) }
             ),
-            // Settings encrypted with a key this device no longer has can't be recovered; start over.
-            corruptionHandler = ReplaceFileCorruptionHandler { AppSettings() },
-            produceFile = { context.dataStoreFile(SETTINGS_FILE_NAME) }
+            context = SupervisorJob() + Dispatchers.IO
         )
+            // Settings encrypted with a key this device no longer has can't be recovered; start over.
+            .setCorruptionHandler(ReplaceFileCorruptionHandler { AppSettings() })
+            .build()
     }
 
     @Provides

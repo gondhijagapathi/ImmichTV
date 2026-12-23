@@ -31,6 +31,7 @@ import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.ui.albums.AlbumsScreen
 import com.jagapathi.immichtv.ui.components.ConfirmDialog
 import com.jagapathi.immichtv.ui.components.rememberAvatarFile
+import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import com.jagapathi.immichtv.ui.main.components.MainNavItem
 import com.jagapathi.immichtv.ui.main.components.TopNavigationBar
 import com.jagapathi.immichtv.ui.people.PeopleScreen
@@ -75,10 +76,8 @@ fun MainScreen(
     BackHandler(enabled = selectedTab != MainNavItem.Home) {
         // Focus entering the bar is sent back to where it last was, so it goes to the current tab
         // first. Focusing Home then selects it.
-        runCatching {
-            tabFocusRequesters.getValue(selectedTab).requestFocus()
-            tabFocusRequesters.getValue(MainNavItem.Home).requestFocus()
-        }
+        tabFocusRequesters.getValue(selectedTab).tryRequestFocus()
+        tabFocusRequesters.getValue(MainNavItem.Home).tryRequestFocus()
     }
 
     val avatarVersion = activeProfile?.id?.let { avatarVersions[it] } ?: 0L
