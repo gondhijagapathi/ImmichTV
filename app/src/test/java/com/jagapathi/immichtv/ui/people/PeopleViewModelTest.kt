@@ -1,9 +1,11 @@
 package com.jagapathi.immichtv.ui.people
 
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.testing.FakeImmich
 import com.jagapathi.immichtv.testing.await
 import com.jagapathi.immichtv.testing.respondJson
+import com.jagapathi.immichtv.ui.components.UiText
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
@@ -70,7 +72,7 @@ class PeopleViewModelTest {
         }
 
         val error = viewModel.state.await { it is PeopleUiState.Error } as PeopleUiState.Error
-        assertEquals("Couldn't load people. The Immich server had an error (HTTP 500). Try again later.", error.message)
+        assertEquals(UiText(R.string.error_load_people, UiText(R.string.error_server, 500)), error.message)
 
         fail = false
         viewModel.retry()

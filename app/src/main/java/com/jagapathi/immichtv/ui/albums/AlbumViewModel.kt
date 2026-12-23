@@ -3,10 +3,12 @@ package com.jagapathi.immichtv.ui.albums
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.PreferenceRepository
 import com.jagapathi.immichtv.network.ImmichApiService
 import com.jagapathi.immichtv.network.ImmichApiService.ThumbnailSize
 import com.jagapathi.immichtv.network.toUserMessage
+import com.jagapathi.immichtv.ui.components.UiText
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -26,7 +28,7 @@ sealed interface AlbumUiState {
     data object Loading : AlbumUiState
 
     /** [isGone] when the album was deleted or unshared, so retrying won't help. */
-    data class Error(val message: String, val isGone: Boolean) : AlbumUiState
+    data class Error(val message: UiText, val isGone: Boolean) : AlbumUiState
 
     data class Ready(val album: AlbumUi) : AlbumUiState
 }
@@ -75,9 +77,9 @@ class AlbumViewModel @AssistedInject constructor(
         // Immich answers 400 for albums that don't exist or that the user can no longer see.
         val status = (e as? ClientRequestException)?.response?.status
         if (status == HttpStatusCode.BadRequest || status == HttpStatusCode.NotFound) {
-            AlbumUiState.Error("This album isn't available anymore. It may have been deleted or unshared.", isGone = true)
+            AlbumUiState.Error(UiText(R.string.error_album_unavailable), isGone = true)
         } else {
-            AlbumUiState.Error("Couldn't load this album. ${e.toUserMessage()}", isGone = false)
+            AlbumUiState.Error(UiText(R.string.error_load_album, e.toUserMessage()), isGone = false)
         }
     }
 

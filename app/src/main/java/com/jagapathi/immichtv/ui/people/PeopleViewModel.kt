@@ -3,9 +3,11 @@ package com.jagapathi.immichtv.ui.people
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.PreferenceRepository
 import com.jagapathi.immichtv.network.ImmichApiService
 import com.jagapathi.immichtv.network.toUserMessage
+import com.jagapathi.immichtv.ui.components.UiText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +23,7 @@ import javax.inject.Inject
 
 sealed interface PeopleUiState {
     data object Loading : PeopleUiState
-    data class Error(val message: String) : PeopleUiState
+    data class Error(val message: UiText) : PeopleUiState
     data class Ready(val people: List<PersonUi>) : PeopleUiState
 }
 
@@ -62,7 +64,7 @@ class PeopleViewModel @Inject constructor(
         throw e
     } catch (e: Exception) {
         Log.w(TAG, "Failed to load people", e)
-        PeopleUiState.Error("Couldn't load people. ${e.toUserMessage()}")
+        PeopleUiState.Error(UiText(R.string.error_load_people, e.toUserMessage()))
     }
 
     fun retry() {

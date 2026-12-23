@@ -69,6 +69,7 @@ import coil3.size.Size as CoilSize
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.ui.components.ColumnFocus
 import com.jagapathi.immichtv.ui.components.ErrorMessage
+import com.jagapathi.immichtv.ui.components.asString
 import com.jagapathi.immichtv.ui.components.itemCount
 import com.jagapathi.immichtv.ui.components.TvBringIntoViewSpec
 import com.jagapathi.immichtv.ui.components.columnFocus
@@ -94,7 +95,7 @@ fun AlbumsScreen(
         when (val current = state) {
             AlbumsUiState.Loading -> CircularProgressIndicator()
             is AlbumsUiState.Error -> ErrorMessage(
-                message = current.message,
+                message = current.message.asString(),
                 actionLabel = stringResource(R.string.retry),
                 onAction = viewModel::retry
             )

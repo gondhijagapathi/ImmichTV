@@ -58,6 +58,7 @@ import coil3.size.Size as CoilSize
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.ui.components.ErrorMessage
 import com.jagapathi.immichtv.ui.components.TvBringIntoViewSpec
+import com.jagapathi.immichtv.ui.components.asString
 import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import kotlinx.coroutines.flow.first
 
@@ -80,7 +81,7 @@ fun PeopleScreen(
         when (val current = state) {
             PeopleUiState.Loading -> CircularProgressIndicator()
             is PeopleUiState.Error -> ErrorMessage(
-                message = current.message,
+                message = current.message.asString(),
                 actionLabel = stringResource(R.string.retry),
                 onAction = viewModel::retry
             )

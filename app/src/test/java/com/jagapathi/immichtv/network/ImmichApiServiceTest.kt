@@ -1,11 +1,14 @@
 package com.jagapathi.immichtv.network
 
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.model.ImmichUserDto
 import com.jagapathi.immichtv.model.TimeBucketDto
 import com.jagapathi.immichtv.model.TimelineQuery
+import com.jagapathi.immichtv.ui.components.UiText
 import io.ktor.client.*
 import io.ktor.client.engine.mock.*
 import io.ktor.client.request.HttpRequestData
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
@@ -20,11 +23,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Instant
 import java.time.LocalDate
 import java.util.Collections
+import javax.net.ssl.SSLException
 
 class ImmichApiServiceTest {
 
@@ -283,9 +290,22 @@ class ImmichApiServiceTest {
 
     @Test
     fun `failed requests map to readable messages`() = runBlocking {
-        suspend fun messageFor(status: HttpStatusCode, contentType: String = "application/json", body: String = "{}"): String {
-            val client = jsonClient {
-                respond(body, status, headersOf(HttpHeaders.ContentType, contentType))
+        suspend fun messageFor(
+            status: HttpStatusCode,
+            contentType: String = "application/json",
+            body: String = "{}",
+            followRedirects: Boolean = true
+        ): UiText {
+            val client = HttpClient(
+                MockEngine {
+                    respond(body, status, headersOf(HttpHeaders.ContentType, contentType))
+                }
+            ) {
+                expectSuccess = true
+                this.followRedirects = followRedirects
+                install(ContentNegotiation) {
+                    json(Json { ignoreUnknownKeys = true })
+                }
             }
             try {
                 ImmichApiService(client, mockConfig).getUserMe()
@@ -296,24 +316,35 @@ class ImmichApiServiceTest {
             error("unreachable")
         }
 
-        assertEquals("Your session has expired. Sign in again.", messageFor(HttpStatusCode.Unauthorized))
-        assertEquals("No Immich server found at this address.", messageFor(HttpStatusCode.NotFound))
+        assertEquals(UiText(R.string.error_session_expired), messageFor(HttpStatusCode.Unauthorized))
+        assertEquals(UiText(R.string.error_forbidden), messageFor(HttpStatusCode.Forbidden))
+        assertEquals(UiText(R.string.error_server_not_found), messageFor(HttpStatusCode.NotFound))
+        assertEquals(UiText(R.string.error_client_rejected, 429), messageFor(HttpStatusCode.TooManyRequests))
         assertEquals(
-            "The Immich server had an error (HTTP 502). Try again later.",
-            messageFor(HttpStatusCode.BadGateway)
+            UiText(R.string.error_redirect, 302),
+            messageFor(HttpStatusCode.Found, followRedirects = false)
         )
+        assertEquals(UiText(R.string.error_server, 502), messageFor(HttpStatusCode.BadGateway))
         assertEquals(
-            "Unexpected response. Is this an Immich server?",
+            UiText(R.string.error_unexpected_response),
             messageFor(HttpStatusCode.OK, "text/html", "<html>router login</html>")
         )
+        assertEquals(UiText(R.string.error_unknown_host), UnknownHostException("immich.local").toUserMessage())
+        assertEquals(UiText(R.string.error_timeout), SocketTimeoutException("timed out").toUserMessage())
         assertEquals(
-            "Couldn't connect to the server. Make sure it's running and reachable from the TV.",
-            NoRouteToHostException("unreachable").toUserMessage()
+            UiText(R.string.error_timeout),
+            HttpRequestTimeoutException("http://localhost", 1_000L).toUserMessage()
         )
-        assertEquals(
-            "Connection to the server was interrupted. Try again.",
-            SocketException("reset").toUserMessage()
-        )
+        assertEquals(UiText(R.string.error_connect), ConnectException("refused").toUserMessage())
+        assertEquals(UiText(R.string.error_connect), NoRouteToHostException("unreachable").toUserMessage())
+        assertEquals(UiText(R.string.error_connection_interrupted), SocketException("reset").toUserMessage())
+        assertEquals(UiText(R.string.error_ssl), SSLException("handshake failed").toUserMessage())
+        assertEquals(UiText(R.string.error_unexpected_response), SerializationException("bad json").toUserMessage())
+        assertEquals(UiText(R.string.error_generic, "boom"), IllegalStateException("boom").toUserMessage())
+        assertEquals(UiText(R.string.error_generic, "IllegalStateException"), IllegalStateException().toUserMessage())
+        assertEquals(UiText(R.string.error_generic, "IllegalStateException"), IllegalStateException("   ").toUserMessage())
+        val anonymous = object : RuntimeException() {}
+        assertEquals(UiText(R.string.error_generic, anonymous.javaClass.name), anonymous.toUserMessage())
     }
 
     @Test

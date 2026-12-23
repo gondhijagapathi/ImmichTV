@@ -1,9 +1,11 @@
 package com.jagapathi.immichtv.ui.auth
 
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.testing.FakeImmich
 import com.jagapathi.immichtv.testing.await
 import com.jagapathi.immichtv.testing.respondJson
+import com.jagapathi.immichtv.ui.components.UiText
 import com.jagapathi.immichtv.ui.navigation.Auth
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
@@ -64,17 +66,17 @@ class AuthViewModelTest {
         vm.onEmailChange("user@example.com")
         vm.onPasswordChange("secret")
         vm.login()
-        assertTrue(vm.errorMessage.value!!.contains("http://"))
+        assertEquals(UiText(R.string.auth_error_invalid_server_url), vm.errorMessage.value)
 
         vm.onServerUrlChange("https://photos.example.com")
         vm.onEmailChange("not-an-email")
         vm.login()
-        assertEquals("Enter a valid email address.", vm.errorMessage.value)
+        assertEquals(UiText(R.string.auth_error_invalid_email), vm.errorMessage.value)
 
         vm.onEmailChange("user@example.com")
         vm.onPasswordChange("")
         vm.login()
-        assertEquals("Enter your password.", vm.errorMessage.value)
+        assertEquals(UiText(R.string.auth_error_empty_password), vm.errorMessage.value)
         assertTrue(immich.requests.isEmpty())
     }
 
@@ -161,7 +163,7 @@ class AuthViewModelTest {
         vm.onPasswordChange("wrong")
         vm.login()
 
-        assertEquals("Incorrect email or password.", vm.errorMessage.await { it != null })
+        assertEquals(UiText(R.string.auth_error_invalid_credentials), vm.errorMessage.await { it != null })
         assertNull(vm.loginSuccessProfileId.value)
         assertEquals(immich.profile.id, immich.repository.activeProfile.value?.id)
     }
@@ -175,13 +177,44 @@ class AuthViewModelTest {
         vm.onEmailChange("a@b.c")
         vm.onPasswordChange("wrong")
         vm.login()
-        assertEquals("Incorrect email or password.", vm.errorMessage.await { it != null })
+        assertEquals(UiText(R.string.auth_error_invalid_credentials), vm.errorMessage.await { it != null })
 
         body = """{"message": "Password login has been disabled"}"""
         vm.login()
         assertEquals(
-            "Password login is disabled on this server.",
-            vm.errorMessage.await { it != "Incorrect email or password." && it != null }
+            UiText(R.string.auth_error_password_login_disabled),
+            vm.errorMessage.await { it != UiText(R.string.auth_error_invalid_credentials) && it != null }
         )
+    }
+
+    @Test
+    fun `reports wrong account when resetting a PIN`() = runBlocking {
+        immich = FakeImmich(handler = { request ->
+            when (request.url.encodedPath) {
+                "/api/auth/login" -> respondJson("""{"accessToken": "tok", "userId": "other-user"}""", HttpStatusCode.Created)
+                "/api/users/me" -> respondJson("""{"id": "other-user", "email": "other@example.com", "name": "Other"}""")
+                "/api/auth/logout" -> respondJson("""{"successful": true}""")
+                else -> error("Unexpected ${request.url}")
+            }
+        })
+        val vm = AuthViewModel(
+            route = Auth(
+                prefillServerUrl = immich.profile.credentials.serverUrl,
+                prefillEmail = immich.profile.email,
+                resetPinProfileId = immich.profile.id,
+                resetPinForName = immich.profile.name
+            ),
+            sessionManager = immich.sessionManager(tempFolder.newFolder())
+        )
+
+        vm.onEmailChange("other@example.com")
+        vm.onPasswordChange("pw")
+        vm.login()
+
+        assertEquals(
+            UiText(R.string.auth_error_wrong_reset_account, immich.profile.name),
+            vm.errorMessage.await { it != null }
+        )
+        assertNull(vm.loginSuccessProfileId.value)
     }
 }

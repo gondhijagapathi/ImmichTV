@@ -1,9 +1,11 @@
 package com.jagapathi.immichtv.ui.timeline
 
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.testing.FakeImmich
 import com.jagapathi.immichtv.testing.await
 import com.jagapathi.immichtv.testing.respondJson
+import com.jagapathi.immichtv.ui.components.UiText
 import com.jagapathi.immichtv.ui.video.VideoPlayerFactory
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.request.HttpRequestData
@@ -118,7 +120,7 @@ class TimelineViewModelTest {
         viewModel.loadMonths(0..0)
         val error = viewModel.monthError.await { it != null }
         assertEquals(
-            "Couldn't load some photos. The Immich server had an error (HTTP 500). Try again later.",
+            UiText(R.string.error_load_some_photos, UiText(R.string.error_server, 500)),
             error
         )
         assertNull((viewModel.state.value as TimelineUiState.Ready).layout.months[0].assets)
@@ -136,7 +138,10 @@ class TimelineViewModelTest {
         }
 
         val error = viewModel.state.await { it is TimelineUiState.Error } as TimelineUiState.Error
-        assertEquals("Couldn't load your photos. Your session has expired. Sign in again.", error.message)
+        assertEquals(
+            UiText(R.string.error_load_photos, UiText(R.string.error_session_expired)),
+            error.message
+        )
 
         fail = false
         viewModel.retry()

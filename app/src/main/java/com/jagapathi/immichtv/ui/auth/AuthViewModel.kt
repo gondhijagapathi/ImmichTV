@@ -3,10 +3,12 @@ package com.jagapathi.immichtv.ui.auth
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.ProfileSessionManager
 import com.jagapathi.immichtv.data.WrongResetAccountException
 import com.jagapathi.immichtv.network.normalizeServerUrl
 import com.jagapathi.immichtv.network.toUserMessage
+import com.jagapathi.immichtv.ui.components.UiText
 import com.jagapathi.immichtv.ui.navigation.Auth
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -44,7 +46,7 @@ class AuthViewModel @AssistedInject constructor(
     private val _password = MutableStateFlow("")
     val password = _password.asStateFlow()
 
-    private val _errorMessage = MutableStateFlow<String?>(null)
+    private val _errorMessage = MutableStateFlow<UiText?>(null)
     val errorMessage = _errorMessage.asStateFlow()
 
     private val _isLoading = MutableStateFlow(false)
@@ -76,14 +78,14 @@ class AuthViewModel @AssistedInject constructor(
     fun login() {
         viewModelScope.launch {
             val serverUrl = normalizeServerUrl(_serverUrl.value)
-                ?: return@launch showError("Enter the full server address, starting with http:// or https://")
+                ?: return@launch showError(UiText(R.string.auth_error_invalid_server_url))
             val email = _email.value.trim()
             if (email.isEmpty() || '@' !in email) {
-                return@launch showError("Enter a valid email address.")
+                return@launch showError(UiText(R.string.auth_error_invalid_email))
             }
             val password = _password.value
             if (password.isEmpty()) {
-                return@launch showError("Enter your password.")
+                return@launch showError(UiText(R.string.auth_error_empty_password))
             }
 
             if (!_isLoading.compareAndSet(expect = false, update = true)) return@launch
@@ -101,7 +103,7 @@ class AuthViewModel @AssistedInject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: WrongResetAccountException) {
-                showError("Sign in with ${e.expectedName}'s account to reset the PIN.")
+                showError(UiText(R.string.auth_error_wrong_reset_account, e.expectedName))
             } catch (e: Exception) {
                 Log.w(TAG, "Login failed", e)
                 showError(loginErrorMessage(e))
@@ -111,7 +113,7 @@ class AuthViewModel @AssistedInject constructor(
         }
     }
 
-    private suspend fun loginErrorMessage(error: Exception): String {
+    private suspend fun loginErrorMessage(error: Exception): UiText {
         if (error is ClientRequestException && error.response.status == HttpStatusCode.Unauthorized) {
             val body = try {
                 error.response.bodyAsText()
@@ -121,15 +123,15 @@ class AuthViewModel @AssistedInject constructor(
                 ""
             }
             return if ("disabled" in body.lowercase()) {
-                "Password login is disabled on this server."
+                UiText(R.string.auth_error_password_login_disabled)
             } else {
-                "Incorrect email or password."
+                UiText(R.string.auth_error_invalid_credentials)
             }
         }
         return error.toUserMessage()
     }
 
-    private fun showError(message: String) {
+    private fun showError(message: UiText) {
         _errorMessage.value = message
     }
 

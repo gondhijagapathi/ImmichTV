@@ -30,6 +30,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.ui.components.ErrorMessage
+import com.jagapathi.immichtv.ui.components.asString
 import com.jagapathi.immichtv.ui.components.itemCount
 import com.jagapathi.immichtv.ui.timeline.PhotoTimeline
 import java.time.LocalDate
@@ -51,7 +52,7 @@ fun PersonScreen(
             }
             is PersonUiState.Error -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 ErrorMessage(
-                    message = current.message,
+                    message = current.message.asString(),
                     actionLabel = stringResource(if (current.isGone) R.string.back else R.string.retry),
                     onAction = if (current.isGone) onBack else viewModel::retry,
                     requestFocus = true

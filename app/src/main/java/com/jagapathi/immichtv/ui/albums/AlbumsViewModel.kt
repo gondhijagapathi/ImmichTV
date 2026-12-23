@@ -3,10 +3,12 @@ package com.jagapathi.immichtv.ui.albums
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.PreferenceRepository
 import com.jagapathi.immichtv.network.ImmichApiService
 import com.jagapathi.immichtv.network.ImmichApiService.ThumbnailSize
 import com.jagapathi.immichtv.network.toUserMessage
+import com.jagapathi.immichtv.ui.components.UiText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +24,7 @@ import javax.inject.Inject
 
 sealed interface AlbumsUiState {
     data object Loading : AlbumsUiState
-    data class Error(val message: String) : AlbumsUiState
+    data class Error(val message: UiText) : AlbumsUiState
     data class Ready(val groups: List<AlbumGroup>) : AlbumsUiState
 }
 
@@ -68,7 +70,7 @@ class AlbumsViewModel @Inject constructor(
         throw e
     } catch (e: Exception) {
         Log.w(TAG, "Failed to load albums", e)
-        AlbumsUiState.Error("Couldn't load your albums. ${e.toUserMessage()}")
+        AlbumsUiState.Error(UiText(R.string.error_load_albums, e.toUserMessage()))
     }
 
     fun retry() {

@@ -1,8 +1,10 @@
 package com.jagapathi.immichtv.ui.albums
 
+import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.testing.FakeImmich
 import com.jagapathi.immichtv.testing.await
 import com.jagapathi.immichtv.testing.respondJson
+import com.jagapathi.immichtv.ui.components.UiText
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
@@ -77,7 +79,7 @@ class AlbumsViewModelTest {
 
         val error = viewModel.state.await { it is AlbumsUiState.Error } as AlbumsUiState.Error
         assertEquals(
-            "Couldn't load your albums. The Immich server had an error (HTTP 500). Try again later.",
+            UiText(R.string.error_load_albums, UiText(R.string.error_server, 500)),
             error.message
         )
 

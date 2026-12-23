@@ -84,6 +84,7 @@ import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.ui.components.ColumnFocus
 import com.jagapathi.immichtv.ui.components.ErrorMessage
 import com.jagapathi.immichtv.ui.components.TvBringIntoViewSpec
+import com.jagapathi.immichtv.ui.components.asString
 import com.jagapathi.immichtv.ui.components.clipDrawing
 import com.jagapathi.immichtv.ui.components.columnFocus
 import com.jagapathi.immichtv.ui.components.tryRequestFocus
@@ -124,7 +125,7 @@ fun PhotoTimeline(
         when (val current = state) {
             TimelineUiState.Loading -> CircularProgressIndicator()
             is TimelineUiState.Error -> ErrorMessage(
-                message = current.message,
+                message = current.message.asString(),
                 actionLabel = stringResource(R.string.retry),
                 onAction = viewModel::retry,
                 requestFocus = requestInitialFocus
@@ -459,6 +460,8 @@ private fun TimelineContent(
                 .padding(horizontal = TimelineDefaults.HorizontalPadding, vertical = 16.dp)
         ) {
             var retryFocused by remember { mutableStateOf(false) }
+            var displayedMonthError by remember { mutableStateOf(monthError) }
+            if (monthError != null) displayedMonthError = monthError
             DisposableEffect(Unit) {
                 onDispose {
                     if (retryFocused && currentMonthError == null) {
@@ -473,7 +476,7 @@ private fun TimelineContent(
                     .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
             ) {
                 Text(
-                    text = monthError.orEmpty(),
+                    text = displayedMonthError?.asString().orEmpty(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.weight(1f, fill = false)
