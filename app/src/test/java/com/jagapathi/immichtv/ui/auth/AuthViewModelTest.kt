@@ -178,6 +178,7 @@ class AuthViewModelTest {
         vm.onPasswordChange("wrong")
         vm.login()
         assertEquals(UiText(R.string.auth_error_invalid_credentials), vm.errorMessage.await { it != null })
+        assertFalse(vm.isLoading.value)
 
         body = """{"message": "Password login has been disabled"}"""
         vm.login()
@@ -185,6 +186,7 @@ class AuthViewModelTest {
             UiText(R.string.auth_error_password_login_disabled),
             vm.errorMessage.await { it != UiText(R.string.auth_error_invalid_credentials) && it != null }
         )
+        assertFalse(vm.isLoading.value)
     }
 
     @Test
