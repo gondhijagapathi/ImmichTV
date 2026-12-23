@@ -265,4 +265,51 @@ class ProfileSessionManagerTest {
         assertNull(manager.activeProfile.value)
         assertEquals(1, immich.cacheClearCount)
     }
+
+    @Test
+    fun `signInWithApiKey persists API key and custom headers and skips logout endpoint on sign-out`() = runBlocking {
+        var logoutCalled = false
+        val immich = FakeImmich(initialProfiles = emptyList(), handler = { request ->
+            assertEquals("cid-1", request.headers["CF-Access-Client-Id"])
+            when (request.url.encodedPath) {
+                "/api/users/me" -> {
+                    assertEquals("my-api-key", request.headers[com.jagapathi.immichtv.network.AuthInterceptor.API_KEY_HEADER])
+                    assertNull(request.headers[HttpHeaders.Authorization])
+                    respondJson("""{"id":"u9","email":"oidc@example.com","name":"OIDC User","profileImagePath":"p.jpg"}""")
+                }
+                "/api/users/u9/profile-image" -> {
+                    assertEquals("my-api-key", request.headers[com.jagapathi.immichtv.network.AuthInterceptor.API_KEY_HEADER])
+                    respond(byteArrayOf(4, 5, 6), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+                }
+                "/api/auth/logout" -> {
+                    logoutCalled = true
+                    respondJson("""{"successful":true}""")
+                }
+                else -> error("Unexpected ${request.url}")
+            }
+        })
+        val manager = immich.sessionManager(tempFolder.newFolder())
+        val headers = listOf(com.jagapathi.immichtv.model.CustomHeader("CF-Access-Client-Id", "cid-1"))
+
+        val saved = manager.signInWithApiKey("https://photos.example.com", "my-api-key", headers)
+        assertEquals(com.jagapathi.immichtv.model.AuthMethod.ApiKey, saved.credentials.authMethod)
+        assertEquals(headers, saved.credentials.customHeaders)
+        assertArrayEquals(byteArrayOf(4, 5, 6), manager.avatarFile(saved.id)!!.readBytes())
+
+        // Update custom headers on active profile.
+        val updatedHeaders = listOf(
+            com.jagapathi.immichtv.model.CustomHeader("CF-Access-Client-Id", "cid-2"),
+            com.jagapathi.immichtv.model.CustomHeader("Authorization", "should-be-filtered")
+        )
+        assertTrue(manager.updateCustomHeaders(saved.id, updatedHeaders))
+        assertEquals(
+            listOf(com.jagapathi.immichtv.model.CustomHeader("CF-Access-Client-Id", "cid-2")),
+            manager.activeProfile.value?.credentials?.customHeaders
+        )
+
+        // Signing out an API key profile clears local state without calling /api/auth/logout.
+        assertFalse(manager.signOutProfile(saved.id))
+        assertFalse(logoutCalled)
+        assertTrue(manager.profiles.value.isEmpty())
+    }
 }

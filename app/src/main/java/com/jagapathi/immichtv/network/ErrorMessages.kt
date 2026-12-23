@@ -38,6 +38,7 @@ fun Throwable.toUserMessage(): UiText = when (this) {
     is SSLException -> UiText(R.string.error_ssl)
     is NoTransformationFoundException, is ContentConvertException, is SerializationException ->
         UiText(R.string.error_unexpected_response)
+    is IllegalArgumentException -> UiText(R.string.error_unexpected_response)
     else -> UiText(
         R.string.error_generic,
         localizedMessage?.takeIf { it.isNotBlank() } ?: javaClass.simpleName.ifEmpty { javaClass.name }

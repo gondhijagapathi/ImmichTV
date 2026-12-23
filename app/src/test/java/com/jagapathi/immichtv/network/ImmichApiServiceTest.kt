@@ -1,6 +1,9 @@
 package com.jagapathi.immichtv.network
 
 import com.jagapathi.immichtv.R
+import com.jagapathi.immichtv.model.AuthMethod
+import com.jagapathi.immichtv.model.CustomHeader
+import com.jagapathi.immichtv.model.ImmichCredentials
 import com.jagapathi.immichtv.model.ImmichUserDto
 import com.jagapathi.immichtv.model.TimeBucketDto
 import com.jagapathi.immichtv.model.TimelineQuery
@@ -766,5 +769,89 @@ class ImmichApiServiceTest {
         api.getTimeBuckets(TimelineQuery.Favorites, serverUrl = "https://other.local", accessToken = "other-tok")
         assertEquals("other.local", captured[2].url.host)
         assertEquals("Bearer other-tok", captured[2].headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun `sends x-api-key and custom headers across endpoints and supports server ping and version`() = runBlocking {
+        val captured = mutableListOf<HttpRequestData>()
+        val client = jsonClient { request ->
+            captured += request
+            val body = when (request.url.encodedPath) {
+                "/api/server/ping" -> """{"res":"pong"}"""
+                "/api/server/version" -> """{"major":2,"minor":4,"patch":0,"prerelease":"rc1"}"""
+                "/api/server/about" -> """{"version":"v2.4.0","build":"123","licensed":true}"""
+                "/api/users/me" -> """{"id":"u1","name":"Asha","email":"asha@example.com"}"""
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+            respond(body, HttpStatusCode.OK, jsonHeaders)
+        }
+        val apiKeyCreds = ImmichCredentials(
+            serverUrl = "https://photos.example.com",
+            accessToken = "key-xyz",
+            authMethod = AuthMethod.ApiKey,
+            customHeaders = listOf(CustomHeader("CF-Access-Client-Id", "cid-9"))
+        )
+        val api = ImmichApiService(
+            client,
+            object : ImmichApiConfig {
+                override val baseUrl = apiKeyCreds.serverUrl
+                override val accessToken = apiKeyCreds.accessToken
+                override val credentials = apiKeyCreds
+            }
+        )
+
+        assertTrue(api.pingServer(apiKeyCreds.serverUrl, apiKeyCreds.customHeaders))
+        assertEquals("v2.4.0-rc1", api.getServerVersion(apiKeyCreds.serverUrl, apiKeyCreds.customHeaders).formatted())
+        assertEquals("v2.4.0", api.getServerAbout().version)
+        assertEquals("Asha", api.getUserMe().name)
+
+        // All 4 requests carried the custom proxy header.
+        for (req in captured) {
+            assertEquals("cid-9", req.headers["CF-Access-Client-Id"])
+        }
+        // Authenticated requests used x-api-key and never Authorization.
+        assertEquals("key-xyz", captured[2].headers[AuthInterceptor.API_KEY_HEADER])
+        assertNull(captured[2].headers[HttpHeaders.Authorization])
+        assertEquals("key-xyz", captured[3].headers[AuthInterceptor.API_KEY_HEADER])
+        assertNull(captured[3].headers[HttpHeaders.Authorization])
+    }
+
+    @Test
+    fun `redirect guard strips x-api-key and custom headers when redirected to another origin`() = runBlocking {
+        val captured = mutableListOf<HttpRequestData>()
+        val client = jsonClient { request ->
+            captured += request
+            if (request.url.host == "origin.example.com") {
+                respond(
+                    content = "",
+                    status = HttpStatusCode.Found,
+                    headers = headersOf(HttpHeaders.Location, "https://other.example.com/target")
+                )
+            } else {
+                respond("""{"id":"u1","name":"Asha"}""", HttpStatusCode.OK, jsonHeaders)
+            }
+        }.installAuthRedirectGuard()
+
+        val creds = ImmichCredentials(
+            serverUrl = "https://origin.example.com",
+            accessToken = "api-key-secret",
+            authMethod = AuthMethod.ApiKey,
+            customHeaders = listOf(CustomHeader("CF-Access-Client-Secret", "cf-secret"))
+        )
+        val api = ImmichApiService(
+            client,
+            object : ImmichApiConfig {
+                override val baseUrl = creds.serverUrl
+                override val accessToken = creds.accessToken
+                override val credentials = creds
+            }
+        )
+
+        api.getUserMe()
+        assertEquals(2, captured.size)
+        assertEquals("api-key-secret", captured[0].headers[AuthInterceptor.API_KEY_HEADER])
+        assertEquals("cf-secret", captured[0].headers["CF-Access-Client-Secret"])
+        assertNull(captured[1].headers[AuthInterceptor.API_KEY_HEADER])
+        assertNull(captured[1].headers["CF-Access-Client-Secret"])
     }
 }

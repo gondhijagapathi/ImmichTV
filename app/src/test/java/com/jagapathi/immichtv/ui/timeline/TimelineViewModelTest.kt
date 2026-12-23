@@ -182,7 +182,7 @@ class TimelineViewModelTest {
                 else -> respondJson(bucket("a1", "a2"))
             }
         }
-        viewModel.awaitLayout()
+        val initial = viewModel.state.await { it is TimelineUiState.Ready } as TimelineUiState.Ready
 
         viewModel.loadMonths(0..0)
         assertNotNull(viewModel.monthError.await { it != null })
@@ -190,7 +190,7 @@ class TimelineViewModelTest {
         // Full reload resets the stale month error even when the month itself stays unloaded.
         viewModel.retry()
         viewModel.monthError.await { it == null }
-        viewModel.awaitLayout { it.months[0].assets == null }
+        viewModel.state.await { it is TimelineUiState.Ready && it.loadId > initial.loadId && it.layout.months[0].assets == null }
 
         viewModel.loadMonths(0..0)
         assertNotNull(viewModel.monthError.await { it != null })
@@ -456,7 +456,7 @@ class TimelineViewModelTest {
         assertTrue(viewModel.isRefreshing.value)
 
         viewModel.retry()
-        assertFalse(viewModel.isRefreshing.value)
+        assertFalse(viewModel.isRefreshing.await { !it })
         val reloaded = viewModel.state.await {
             it is TimelineUiState.Ready && it.loadId == initial.loadId + 1
         } as TimelineUiState.Ready

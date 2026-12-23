@@ -30,12 +30,19 @@ import coil3.serviceLoaderEnabled
 import com.jagapathi.immichtv.data.AesGcmCipher
 import com.jagapathi.immichtv.data.AppSettings
 import com.jagapathi.immichtv.data.AppSettingsSerializer
+import com.jagapathi.immichtv.data.CoilMediaCacheManager
+import com.jagapathi.immichtv.data.MediaCacheManager
 import com.jagapathi.immichtv.data.PreferenceRepository
 import com.jagapathi.immichtv.data.ProfileAvatarStore
 import com.jagapathi.immichtv.data.ProfileSessionManager
 import com.jagapathi.immichtv.network.AuthInterceptor
+import com.jagapathi.immichtv.network.GitHubUpdateChecker
 import com.jagapathi.immichtv.network.ImmichApiService
-import com.jagapathi.immichtv.ui.timeline.clearThumbHashCache
+import com.jagapathi.immichtv.network.LocalPairingServerFactory
+import com.jagapathi.immichtv.network.NsdServerDiscovery
+import com.jagapathi.immichtv.network.PairingServerFactory
+import com.jagapathi.immichtv.network.ServerDiscovery
+import com.jagapathi.immichtv.network.UpdateChecker
 import com.jagapathi.immichtv.ui.video.VideoPlayerFactory
 import com.jagapathi.immichtv.util.MonotonicClock
 import dagger.Module
@@ -46,7 +53,6 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -101,26 +107,28 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideMediaCacheManager(
+        @ApplicationContext context: Context,
+        imageLoader: Provider<ImageLoader>,
+        @MediaHttpClient mediaHttpClient: Provider<OkHttpClient>
+    ): MediaCacheManager = CoilMediaCacheManager(
+        imageCacheDir = File(context.cacheDir, IMAGE_CACHE_DIR_NAME),
+        imageLoader = imageLoader,
+        mediaHttpClient = mediaHttpClient
+    )
+
+    @Provides
+    @Singleton
     fun provideProfileSessionManager(
         repository: PreferenceRepository,
         apiService: ImmichApiService,
         avatarStore: ProfileAvatarStore,
-        imageLoader: Provider<ImageLoader>,
-        @MediaHttpClient mediaHttpClient: Provider<OkHttpClient>
+        mediaCacheManager: MediaCacheManager
     ): ProfileSessionManager = ProfileSessionManager(
         repository = repository,
         apiService = apiService,
         avatarStore = avatarStore,
-        clearMediaCaches = {
-            // Cancel in-flight media requests first so responses for the previous profile can't
-            // finish and repopulate the caches right after they are cleared.
-            mediaHttpClient.get().dispatcher.cancelAll()
-            clearThumbHashCache()
-            // Remove cached photos from memory and disk so they don't linger on a shared TV.
-            val loader = imageLoader.get()
-            loader.memoryCache?.clear()
-            withContext(Dispatchers.IO) { loader.diskCache?.clear() }
-        },
+        clearMediaCaches = mediaCacheManager::clearCaches,
         clockMillis = SystemClock::elapsedRealtime
     )
 
@@ -147,6 +155,23 @@ object AppModule {
             deviceModel = Build.MODEL.orEmpty()
         )
     }
+
+    @Provides
+    @Singleton
+    fun provideServerDiscovery(
+        @ApplicationContext context: Context,
+        okHttpClient: OkHttpClient
+    ): ServerDiscovery = NsdServerDiscovery(context, okHttpClient)
+
+    @Provides
+    @Singleton
+    fun providePairingServerFactory(clock: MonotonicClock): PairingServerFactory =
+        LocalPairingServerFactory(clock = clock)
+
+    @Provides
+    @Singleton
+    fun provideUpdateChecker(okHttpClient: OkHttpClient): UpdateChecker =
+        GitHubUpdateChecker(okHttpClient)
 
     @Provides
     @Singleton

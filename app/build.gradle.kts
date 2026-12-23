@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.baselineprofile)
 }
 
 android {
@@ -52,10 +53,25 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     testOptions {
-        // ViewModels log failures with android.util.Log, which does nothing in unit tests.
-        unitTests.isReturnDefaultValues = true
+        unitTests {
+            // ViewModels log failures with android.util.Log, which does nothing in unit tests.
+            isReturnDefaultValues = true
+            // Required for Robolectric Compose UI tests to load app resources and strings.
+            isIncludeAndroidResources = true
+            all {
+                if (System.getProperty("robolectric.dependency.repo.url") == null &&
+                    !it.systemProperties.containsKey("robolectric.dependency.repo.url")
+                ) {
+                    it.systemProperty(
+                        "robolectric.dependency.repo.url",
+                        "https://maven-central.storage-download.googleapis.com/maven2"
+                    )
+                }
+            }
+        }
     }
     packaging {
         resources {
@@ -63,6 +79,13 @@ android {
             excludes += "META-INF/INDEX.LIST"
         }
     }
+}
+
+baselineProfile {
+    // Keep checked-in profiles under app/src/main/baselineProfiles/ for deterministic CI builds;
+    // run `./gradlew :app:generateReleaseBaselineProfile` on a connected TV/emulator to refresh.
+    automaticGenerationDuringBuild = false
+    mergeIntoMain = true
 }
 
 composeCompiler {
@@ -92,11 +115,15 @@ dependencies {
     implementation(libs.ktor.client.content.negotiation)
     implementation(libs.ktor.serialization.kotlinx.json)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.zxing.core)
+    implementation(libs.androidx.profileinstaller)
 
     // Hilt
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
+
+    baselineProfile(project(":baselineprofile"))
 
     constraints {
         // Hilt 2.61 ships kotlin-metadata-jvm 2.4; align with Kotlin 2.5 (google/dagger#5415).
@@ -106,5 +133,9 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

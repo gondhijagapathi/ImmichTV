@@ -11,6 +11,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
+import com.jagapathi.immichtv.model.AuthMethod
 import com.jagapathi.immichtv.model.UserProfile
 import com.jagapathi.immichtv.ui.albums.AlbumScreen
 import com.jagapathi.immichtv.ui.auth.AuthScreen
@@ -29,8 +30,10 @@ import kotlinx.serialization.Serializable
 data class Auth(
     val prefillServerUrl: String? = null,
     val prefillEmail: String? = null,
+    val prefillAuthMethod: AuthMethod = AuthMethod.SessionToken,
     val resetPinProfileId: String? = null,
     val resetPinForName: String? = null,
+    val reauthProfileId: String? = null,
     val reauthForName: String? = null,
     val isReauthenticating: Boolean = false
 )
@@ -76,6 +79,7 @@ fun NavGraph(
             Auth(
                 prefillServerUrl = profile.credentials.serverUrl,
                 prefillEmail = profile.email,
+                prefillAuthMethod = profile.credentials.authMethod,
                 resetPinProfileId = profile.id,
                 resetPinForName = profile.name
             )
@@ -89,6 +93,8 @@ fun NavGraph(
             Auth(
                 prefillServerUrl = profile?.credentials?.serverUrl,
                 prefillEmail = profile?.email,
+                prefillAuthMethod = profile?.credentials?.authMethod ?: AuthMethod.SessionToken,
+                reauthProfileId = profile?.id,
                 reauthForName = profile?.name?.takeIf { it.isNotBlank() },
                 isReauthenticating = true
             )
