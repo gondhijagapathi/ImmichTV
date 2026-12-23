@@ -132,4 +132,88 @@ class TimelineAssetTest {
         assertEquals(listOf("nan"), assets.map { it.id })
         assertEquals(LocalDateTime.of(2024, 5, 1, 10, 0), assets[0].takenAt)
     }
+
+    @Test
+    fun `converts ImmichAssetDto keeping local wall-clock time and skipping trashed or non-visual assets`() {
+        val photo = com.jagapathi.immichtv.model.ImmichAssetDto(
+            id = "p1",
+            type = "IMAGE",
+            localDateTime = "2024-08-15T19:45:00.000Z",
+            fileCreatedAt = "2024-08-15T14:15:00.000Z",
+            isFavorite = true,
+            thumbhash = "abc",
+            exifInfo = com.jagapathi.immichtv.model.ImmichExifInfoDto(city = "Hyderabad", country = "India")
+        ).toTimelineAsset()!!
+        assertEquals(LocalDateTime.of(2024, 8, 15, 19, 45, 0), photo.takenAt)
+        assertEquals(true, photo.isImage)
+        assertEquals(true, photo.isFavorite)
+        assertEquals("Hyderabad", photo.city)
+        assertEquals("India", photo.country)
+        assertNull(photo.duration)
+
+        val video = com.jagapathi.immichtv.model.ImmichAssetDto(
+            id = "v1",
+            type = "VIDEO",
+            localDateTime = null,
+            fileCreatedAt = "2024-08-15T10:00:00Z",
+            duration = JsonPrimitive("0:01:05.000")
+        ).toTimelineAsset()!!
+        assertEquals(LocalDateTime.of(2024, 8, 15, 10, 0, 0), video.takenAt)
+        assertEquals(false, video.isImage)
+        assertEquals(65.seconds, video.duration)
+
+        assertEquals(
+            LocalDateTime.of(2024, 8, 15, 21, 15, 0),
+            parseWallClockDateTime("2024-08-15T21:15:00+05:30")
+        )
+        assertEquals(
+            LocalDateTime.of(2024, 8, 15, 21, 15, 0),
+            parseWallClockDateTime("2024-08-15T21:15:00+0530")
+        )
+        assertEquals(
+            LocalDateTime.of(2024, 8, 15, 21, 15, 0),
+            parseWallClockDateTime("2024-08-15T21:15:00+02:00[Europe/Berlin]")
+        )
+        assertNull(
+            com.jagapathi.immichtv.model.ImmichAssetDto(
+                id = "t1",
+                localDateTime = "2024-08-15T10:00:00Z",
+                isTrashed = true
+            ).toTimelineAsset()
+        )
+        assertNull(
+            com.jagapathi.immichtv.model.ImmichAssetDto(
+                id = "arch1",
+                localDateTime = "2024-08-15T10:00:00Z",
+                isArchived = true
+            ).toTimelineAsset()
+        )
+        assertNull(
+            com.jagapathi.immichtv.model.ImmichAssetDto(
+                id = "lock1",
+                localDateTime = "2024-08-15T10:00:00Z",
+                visibility = "locked"
+            ).toTimelineAsset()
+        )
+        assertNull(
+            com.jagapathi.immichtv.model.ImmichAssetDto(
+                id = "a1",
+                type = "AUDIO",
+                localDateTime = "2024-08-15T10:00:00Z"
+            ).toTimelineAsset()
+        )
+    }
+
+    @Test
+    fun `flatAssetGridRows moves vertically across full and partial rows`() {
+        val rows = flatAssetGridRows(count = 10, columns = 7)
+        assertEquals(0, rows.columnOf(0))
+        assertEquals(6, rows.columnOf(6))
+        // Moving down from column 5 into a 3-item final row clamps to the last item (9).
+        assertEquals(9, rows.below(cell = 5, column = 5))
+        // Moving up from item 9 with column 5 returns to column 5 in the first row.
+        assertEquals(5, rows.above(cell = 9, column = 5))
+        assertNull(rows.above(cell = 2, column = 2))
+        assertNull(rows.below(cell = 8, column = 1))
+    }
 }

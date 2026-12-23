@@ -1,12 +1,17 @@
 package com.jagapathi.immichtv.network
 
 import com.jagapathi.immichtv.model.ImmichAlbumDto
+import com.jagapathi.immichtv.model.ImmichAssetDto
 import com.jagapathi.immichtv.model.ImmichCredentials
 import com.jagapathi.immichtv.model.ImmichLoginRequestDto
 import com.jagapathi.immichtv.model.ImmichLoginResponseDto
+import com.jagapathi.immichtv.model.ImmichMemoryDto
+import com.jagapathi.immichtv.model.ImmichMetadataSearchRequestDto
 import com.jagapathi.immichtv.model.ImmichPeopleDto
 import com.jagapathi.immichtv.model.ImmichPersonResponseDto
 import com.jagapathi.immichtv.model.ImmichPersonStatisticsDto
+import com.jagapathi.immichtv.model.ImmichSearchResponseDto
+import com.jagapathi.immichtv.model.ImmichSmartSearchRequestDto
 import com.jagapathi.immichtv.model.ImmichUserDto
 import com.jagapathi.immichtv.model.TimeBucketAssetsDto
 import com.jagapathi.immichtv.model.TimeBucketDto
@@ -280,6 +285,86 @@ class ImmichApiService(
         parameter("order", query.order)
     }
 
+    /**
+     * Fetches memories visible at [forTime] (an ISO-8601 instant, matching Immich's `date-time`
+     * `for` parameter so UTC-negative servers evaluate `showAt <= for` accurately).
+     */
+    suspend fun getMemories(forTime: Instant? = null): List<ImmichMemoryDto> {
+        val creds = requireCredentials()
+        return withContext(Dispatchers.IO) {
+            client.get(getFullUrl(creds.serverUrl, "memories")) {
+                bearerAuth(creds.accessToken)
+                parameter("for", forTime?.toString())
+            }.body()
+        }
+    }
+
+    /** Returns one representative asset per city present in the user's library. */
+    suspend fun getAssetsByCity(): List<ImmichAssetDto> {
+        val creds = requireCredentials()
+        return withContext(Dispatchers.IO) {
+            client.get(getFullUrl(creds.serverUrl, "search/cities")) {
+                bearerAuth(creds.accessToken)
+            }.body()
+        }
+    }
+
+    /** Runs a CLIP/ML smart search query against timeline-visible assets. */
+    suspend fun searchSmart(
+        query: String,
+        page: Int = 1,
+        size: Int = SEARCH_PAGE_SIZE
+    ): ImmichSearchResponseDto {
+        val creds = requireCredentials()
+        return withContext(Dispatchers.IO) {
+            client.post(getFullUrl(creds.serverUrl, "search/smart")) {
+                bearerAuth(creds.accessToken)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    ImmichSmartSearchRequestDto(
+                        query = query,
+                        page = page,
+                        size = size,
+                        visibility = "timeline",
+                        withExif = true
+                    )
+                )
+            }.body()
+        }
+    }
+
+    /** Searches timeline-visible assets by metadata filters (e.g. city), supporting cursor or page pagination. */
+    suspend fun searchMetadata(
+        city: String? = null,
+        state: String? = null,
+        country: String? = null,
+        page: Int? = 1,
+        cursor: String? = null,
+        size: Int = SEARCH_PAGE_SIZE,
+        order: String = "desc"
+    ): ImmichSearchResponseDto {
+        val creds = requireCredentials()
+        return withContext(Dispatchers.IO) {
+            client.post(getFullUrl(creds.serverUrl, "search/metadata")) {
+                bearerAuth(creds.accessToken)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    ImmichMetadataSearchRequestDto(
+                        visibility = "timeline",
+                        withExif = true,
+                        size = size,
+                        order = order,
+                        city = city,
+                        state = state,
+                        country = country,
+                        page = if (cursor != null) null else page,
+                        cursor = cursor
+                    )
+                )
+            }.body()
+        }
+    }
+
     fun getAssetThumbnailUrl(assetId: String, size: ThumbnailSize, serverUrl: String? = null): String {
         val url = requireBaseUrl(serverUrl)
         return getFullUrl(url, "assets/$assetId/thumbnail?size=${size.value}")
@@ -304,6 +389,7 @@ class ImmichApiService(
 
     companion object {
         const val PEOPLE_PAGE_SIZE = 500
+        const val SEARCH_PAGE_SIZE = 100
         const val MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024
         private const val MAX_PEOPLE_PAGES = 100
         private val AuthOriginKey = AttributeKey<String>("ImmichAuthOrigin")

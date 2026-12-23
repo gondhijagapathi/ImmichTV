@@ -19,34 +19,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.OutputTransformation
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -61,6 +44,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.network.needsLocalNetworkPermission
+import com.jagapathi.immichtv.ui.components.TvTextField
 import com.jagapathi.immichtv.ui.components.asString
 import com.jagapathi.immichtv.ui.components.tryRequestFocus
 
@@ -233,98 +217,6 @@ fun AuthScreen(
             }
         }
     }
-}
-
-/**
- * A text field that can be focused with the D-pad without popping up the on-screen keyboard,
- * which would otherwise cover half the screen every time focus passes through. Pressing OK
- * starts editing, or reopens the keyboard if it was closed; the keyboard's Next/Done action or
- * moving focus away stops it.
- *
- * Up and Down always move focus to the next field or button. Otherwise the text field takes them
- * to move its cursor, which traps focus in the field on remotes that Compose doesn't recognise
- * as a D-pad.
- */
-@Composable
-private fun TvTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    keyboardOptions: KeyboardOptions,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    placeholder: String? = null,
-    outputTransformation: OutputTransformation? = null,
-    hideKeyboardOnDone: Boolean = false
-) {
-    val textFieldState = rememberTextFieldState(initialText = value)
-    val currentValue by rememberUpdatedState(value)
-    val currentOnValueChange by rememberUpdatedState(onValueChange)
-    var isEditing by remember { mutableStateOf(false) }
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-
-    LaunchedEffect(textFieldState) {
-        snapshotFlow { textFieldState.text.toString() }.collect { text ->
-            if (text != currentValue) currentOnValueChange(text)
-        }
-    }
-    LaunchedEffect(value) {
-        if (textFieldState.text.toString() != value) {
-            textFieldState.setTextAndPlaceCursorAtEnd(value)
-        }
-    }
-    LaunchedEffect(enabled) {
-        if (!enabled) isEditing = false
-    }
-    LaunchedEffect(isEditing) {
-        if (isEditing) keyboardController?.show()
-    }
-
-    OutlinedTextField(
-        state = textFieldState,
-        enabled = enabled,
-        readOnly = !isEditing,
-        label = { androidx.compose.material3.Text(label) },
-        placeholder = placeholder?.let { { androidx.compose.material3.Text(it) } },
-        modifier = modifier
-            .fillMaxWidth()
-            .onFocusChanged { if (!it.hasFocus) isEditing = false }
-            .onPreviewKeyEvent { event ->
-                val isConfirm = event.key == Key.DirectionCenter || event.key == Key.Enter ||
-                    event.key == Key.NumPadEnter
-                val verticalMove = when (event.key) {
-                    Key.DirectionUp -> FocusDirection.Up
-                    Key.DirectionDown -> FocusDirection.Down
-                    else -> null
-                }
-                when {
-                    verticalMove != null -> {
-                        if (event.type == KeyEventType.KeyDown) focusManager.moveFocus(verticalMove)
-                        true
-                    }
-                    !enabled && isConfirm -> true
-                    !isEditing && isConfirm -> {
-                        if (event.type == KeyEventType.KeyUp) isEditing = true
-                        true
-                    }
-                    // Brings the keyboard back after it was closed with Back.
-                    event.key == Key.DirectionCenter -> {
-                        if (event.type == KeyEventType.KeyUp) keyboardController?.show()
-                        true
-                    }
-                    else -> false
-                }
-            },
-        lineLimits = TextFieldLineLimits.SingleLine,
-        outputTransformation = outputTransformation,
-        keyboardOptions = keyboardOptions,
-        onKeyboardAction = {
-            isEditing = false
-            if (hideKeyboardOnDone) keyboardController?.hide()
-            focusManager.moveFocus(FocusDirection.Down)
-        }
-    )
 }
 
 private val PasswordOutputTransformation = OutputTransformation {

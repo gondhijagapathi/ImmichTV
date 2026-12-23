@@ -20,6 +20,7 @@ import com.jagapathi.immichtv.ui.main.MainViewModel
 import com.jagapathi.immichtv.ui.people.PersonScreen
 import com.jagapathi.immichtv.ui.profiles.ProfilesScreen
 import com.jagapathi.immichtv.ui.profiles.ProfilesViewModel
+import com.jagapathi.immichtv.ui.search.PlaceScreen
 import com.jagapathi.immichtv.ui.settings.SettingsScreen
 import com.jagapathi.immichtv.ui.settings.SettingsViewModel
 import kotlinx.serialization.Serializable
@@ -49,6 +50,13 @@ data class Album(val id: String)
 
 @Serializable
 data class Person(val id: String)
+
+@Serializable
+data class Place(
+    val city: String,
+    val state: String? = null,
+    val country: String? = null
+)
 
 @Composable
 fun NavGraph(
@@ -146,6 +154,9 @@ fun NavGraph(
                 onOpenPerson = { personId ->
                     if (entry.isResumed()) navController.navigate(Person(personId))
                 },
+                onOpenPlace = { city, state, country ->
+                    if (entry.isResumed()) navController.navigate(Place(city, state, country))
+                },
                 onLogoutSuccess = { hasRemainingProfiles ->
                     replaceRoot(if (hasRemainingProfiles) Profiles else Auth())
                 }
@@ -180,6 +191,16 @@ fun NavGraph(
                 onBack = {
                     if (entry.isResumed()) navController.popBackStack()
                 }
+            )
+        }
+
+        composable<Place> { entry ->
+            val place = entry.toRoute<Place>()
+            PlaceScreen(
+                city = place.city,
+                state = place.state,
+                country = place.country,
+                onSignInAgain = { openSignInAgain(entry) }
             )
         }
     }

@@ -38,6 +38,9 @@ import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import com.jagapathi.immichtv.ui.main.components.MainNavItem
 import com.jagapathi.immichtv.ui.main.components.TopNavigationBar
 import com.jagapathi.immichtv.ui.people.PeopleScreen
+import com.jagapathi.immichtv.ui.search.PlaceUi
+import com.jagapathi.immichtv.ui.search.SearchScreen
+import com.jagapathi.immichtv.ui.timeline.HomeTimelineScreen
 import com.jagapathi.immichtv.ui.timeline.PhotoTimeline
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
@@ -50,6 +53,7 @@ fun MainScreen(
     onSignInAgain: () -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenPerson: (personId: String) -> Unit,
+    onOpenPlace: (city: String, state: String?, country: String?) -> Unit,
     onLogoutSuccess: (hasRemainingProfiles: Boolean) -> Unit
 ) {
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
@@ -61,9 +65,9 @@ fun MainScreen(
     val refreshingTabs = remember { mutableStateMapOf<MainNavItem, Boolean>() }
     var showLogoutDialog by remember { mutableStateOf(false) }
 
-    // The album or person opened from here, kept while their page is open. When this screen comes
-    // back, their card takes focus from the tabs, which still take it first so that moving up from
-    // the grid lands on the selected tab. remember reads it only then, not as the page opens.
+    // The album, person, or place opened from here, kept while their page is open. When this screen
+    // comes back, their card takes focus from the tabs, which still take it first so that moving up
+    // from the grid lands on the selected tab. remember reads it only then, not as the page opens.
     var openedItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var itemToRefocus by remember { mutableStateOf(openedItemId) }
 
@@ -158,6 +162,10 @@ fun MainScreen(
                                 openedItemId = personId
                                 onOpenPerson(personId)
                             },
+                            onOpenPlace = { place ->
+                                openedItemId = place.id
+                                onOpenPlace(place.city, place.state, place.country)
+                            },
                             itemToFocus = itemToRefocus,
                             onItemFocused = {
                                 itemToRefocus = null
@@ -184,7 +192,7 @@ fun MainScreen(
     }
 }
 
-/** [itemToFocus] is the album or person to focus once their card is on screen. */
+/** [itemToFocus] is the album, person, or place to focus once its card is on screen. */
 @Composable
 private fun TabContent(
     tab: MainNavItem,
@@ -193,12 +201,19 @@ private fun TabContent(
     onSignInAgain: () -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenPerson: (personId: String) -> Unit,
+    onOpenPlace: (PlaceUi) -> Unit,
     itemToFocus: String?,
     onItemFocused: () -> Unit
 ) {
     when (tab) {
-        MainNavItem.Home -> PhotoTimeline(
-            query = TimelineQuery.Library,
+        MainNavItem.Home -> HomeTimelineScreen(
+            refreshTick = refreshTick,
+            onRefreshingChange = onRefreshingChange,
+            onSignInAgain = onSignInAgain
+        )
+        MainNavItem.Favorites -> PhotoTimeline(
+            query = TimelineQuery.Favorites,
+            emptyText = stringResource(R.string.favorites_empty),
             refreshTick = refreshTick,
             onRefreshingChange = onRefreshingChange,
             onSignInAgain = onSignInAgain
@@ -215,6 +230,14 @@ private fun TabContent(
             onPersonClick = onOpenPerson,
             focusPersonId = itemToFocus,
             onPersonFocused = onItemFocused,
+            refreshTick = refreshTick,
+            onRefreshingChange = onRefreshingChange,
+            onSignInAgain = onSignInAgain
+        )
+        MainNavItem.Search -> SearchScreen(
+            onPlaceClick = onOpenPlace,
+            focusPlaceId = itemToFocus,
+            onPlaceFocused = onItemFocused,
             refreshTick = refreshTick,
             onRefreshingChange = onRefreshingChange,
             onSignInAgain = onSignInAgain

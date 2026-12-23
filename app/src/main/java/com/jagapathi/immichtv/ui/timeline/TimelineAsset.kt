@@ -1,6 +1,7 @@
 package com.jagapathi.immichtv.ui.timeline
 
 import androidx.compose.runtime.Immutable
+import com.jagapathi.immichtv.model.ImmichAssetDto
 import com.jagapathi.immichtv.model.TimeBucketAssetsDto
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -31,6 +32,53 @@ data class TimelineAsset(
     val city: String?,
     val country: String?
 )
+
+/** Converts an [ImmichAssetDto] from memories or search into a viewable [TimelineAsset]. */
+fun ImmichAssetDto.toTimelineAsset(): TimelineAsset? {
+    if (!isTimelineVisible) return null
+    if (type.equals("AUDIO", ignoreCase = true) || type.equals("OTHER", ignoreCase = true)) return null
+    val takenAt = localDateTime?.let(::parseWallClockDateTime)
+        ?: fileCreatedAt?.let(::parseUtcDateTime)
+        ?: return null
+    val isImage = !type.equals("VIDEO", ignoreCase = true)
+    return TimelineAsset(
+        id = id,
+        takenAt = takenAt,
+        isImage = isImage,
+        isFavorite = isFavorite,
+        duration = if (isImage) null else parseDuration(duration),
+        thumbhash = thumbhash?.takeIf { it.isNotBlank() },
+        city = exifInfo?.city?.takeIf { it.isNotBlank() },
+        country = exifInfo?.country?.takeIf { it.isNotBlank() }
+    )
+}
+
+/**
+ * Reads an ISO-8601 wall-clock timestamp (such as Immich's `localDateTime`), keeping the local
+ * date and time fields as-is without converting a trailing `Z`, offset, or `[ZoneId]` into UTC.
+ */
+internal fun parseWallClockDateTime(value: String): LocalDateTime? {
+    val trimmed = value.trim()
+    if (trimmed.length < 19) return null
+    // Strip optional bracketed IANA zone suffix (e.g. "[Europe/Berlin]").
+    val bracketIndex = trimmed.indexOf('[')
+    val base = if (bracketIndex >= 19) trimmed.substring(0, bracketIndex) else trimmed
+    val len = base.length
+    val withoutZone = when {
+        base.endsWith("Z", ignoreCase = true) -> base.dropLast(1)
+        len >= 25 &&
+            (base[len - 6] == '+' || base[len - 6] == '-') &&
+            base[len - 3] == ':' &&
+            base[len - 5].isDigit() && base[len - 4].isDigit() &&
+            base[len - 2].isDigit() && base[len - 1].isDigit() -> base.dropLast(6)
+        len >= 24 &&
+            (base[len - 5] == '+' || base[len - 5] == '-') &&
+            base[len - 4].isDigit() && base[len - 3].isDigit() &&
+            base[len - 2].isDigit() && base[len - 1].isDigit() -> base.dropLast(5)
+        else -> base
+    }
+    return parseUtcDateTime(withoutZone)
+}
 
 /** Turns Immich's column-by-column response into one [TimelineAsset] per asset. */
 fun TimeBucketAssetsDto.toTimelineAssets(): List<TimelineAsset> {

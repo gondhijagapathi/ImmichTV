@@ -281,6 +281,32 @@ class Library:
         self.albums = self.make_albums(rng, [name for name in themes if name] or ALBUM_NAMES)
         if themes:
             self.use_photos(themes, random.Random(seed + 2))
+        self.memories = self.make_memories(random.Random(seed + 3))
+
+    def make_memories(self, rng):
+        """A few 'On this day' memories from previous years so the Home Memories row is always testable."""
+        today = date.today()
+        by_year = {}
+        for asset in self.assets:
+            year = asset["local"].year
+            if year < today.year:
+                by_year.setdefault(year, []).append(asset)
+        memories = []
+        for year in sorted(by_year, reverse=True)[:3]:
+            candidates = by_year[year]
+            # Prefer photos taken near today's month/day in that year.
+            candidates.sort(key=lambda a: abs((a["local"].date().replace(year=today.year) - today).days)
+                            if not (a["local"].month == 2 and a["local"].day == 29) else 365)
+            chosen = candidates[:min(8, len(candidates))]
+            if chosen:
+                memories.append({
+                    "id": str(uuid.UUID(int=rng.getrandbits(128), version=4)),
+                    "type": "on_this_day",
+                    "year": year,
+                    "memory_at": datetime(year, today.month, min(today.day, 28), 0, 0, 0),
+                    "assets": chosen,
+                })
+        return memories
 
     def make_albums(self, rng, names):
         """Albums of a few consecutive photo days each, like trips, with one of each kind the app shows."""
@@ -372,6 +398,67 @@ class Library:
         index = next((i for i, person in enumerate(self.people) if person["id"] == person_id), None)
         return set() if index is None else {asset["id"] for asset in self.assets[index::index + 3]}
 
+    def city_assets(self):
+        """One representative (newest) asset per distinct city in the library."""
+        seen = set()
+        result = []
+        for asset in self.assets:
+            city = asset.get("city")
+            if city and city not in seen:
+                seen.add(city)
+                result.append(asset)
+        return result
+
+    def search_smart(self, query):
+        """Simple keyword match over cities, countries, albums, people, dates, and media types."""
+        terms = [t for t in query.strip().lower().split() if t]
+        if not terms:
+            return []
+        album_names_by_asset = {}
+        for album in self.visible_albums():
+            name = album["name"].lower()
+            for asset in album["assets"]:
+                album_names_by_asset.setdefault(asset["id"], []).append(name)
+        person_names_by_asset = {}
+        for person in self.people:
+            if not person["name"]:
+                continue
+            pname = person["name"].lower()
+            for asset_id in self.person_asset_ids(person["id"]):
+                person_names_by_asset.setdefault(asset_id, []).append(pname)
+        matches = []
+        for asset in self.assets:
+            haystack = " ".join(filter(None, [
+                (asset["city"] or "").lower(),
+                (asset["country"] or "").lower(),
+                "video" if asset["is_video"] else "photo image",
+                "favorite favourite" if asset["is_favorite"] else "",
+                asset["local"].strftime("%Y %B %b").lower(),
+                *album_names_by_asset.get(asset["id"], ()),
+                *person_names_by_asset.get(asset["id"], ()),
+            ]))
+            if all(term in haystack for term in terms):
+                matches.append(asset)
+        return matches
+
+    def search_metadata(self, body):
+        assets = self.assets
+        city = body.get("city")
+        if city:
+            city_lower = str(city).strip().lower()
+            assets = [a for a in assets if (a.get("city") or "").lower() == city_lower]
+        country = body.get("country")
+        if country:
+            country_lower = str(country).strip().lower()
+            assets = [a for a in assets if (a.get("country") or "").lower() == country_lower]
+        if body.get("isFavorite") is True:
+            assets = [a for a in assets if a["is_favorite"]]
+        elif body.get("isFavorite") is False:
+            assets = [a for a in assets if not a["is_favorite"]]
+        if body.get("order") == "asc":
+            assets = list(reversed(assets))
+        return assets
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "MockImmich/1.0"
@@ -400,6 +487,48 @@ class Handler(BaseHTTPRequestHandler):
         with self.sessions_guard:
             return token in self.sessions
 
+    def _read_json_body(self, raw):
+        try:
+            parsed = json.loads(raw.decode() or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json({"message": "Invalid JSON", "statusCode": 400, "error": "Bad Request"},
+                           HTTPStatus.BAD_REQUEST)
+            return None
+        if not isinstance(parsed, dict):
+            self.send_json({"message": "Expected a JSON object", "statusCode": 400, "error": "Bad Request"},
+                           HTTPStatus.BAD_REQUEST)
+            return None
+        return parsed
+
+    def _paginate_search(self, assets, body, use_cursor=False):
+        try:
+            size = max(1, min(int(body.get("size") or 100), 500))
+        except (TypeError, ValueError):
+            size = 100
+        cursor = body.get("cursor")
+        if use_cursor and isinstance(cursor, str) and cursor.startswith("offset:"):
+            try:
+                start = max(0, int(cursor.split(":", 1)[1]))
+            except ValueError:
+                start = 0
+            page = start // size + 1
+        else:
+            try:
+                page = max(1, int(body.get("page") or 1))
+            except (TypeError, ValueError):
+                page = 1
+            start = (page - 1) * size
+        page_items = assets[start:start + size]
+        next_offset = start + size
+        has_next = next_offset < len(assets)
+        return {
+            "total": len(assets),
+            "count": len(page_items),
+            "items": [self.asset_response(a) for a in page_items],
+            "nextPage": str(page + 1) if has_next else None,
+            "nextCursor": f"offset:{next_offset}" if (use_cursor and has_next) else None,
+        }
+
     def do_POST(self):
         path = urlparse(self.path).path.rstrip("/")
         if not path.startswith("/api/"):
@@ -411,11 +540,9 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(self.delay)
 
         if path == "/auth/login":
-            try:
-                body = json.loads(raw.decode() or "{}")
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return self.send_json({"message": "Invalid JSON", "statusCode": 400, "error": "Bad Request"},
-                                      HTTPStatus.BAD_REQUEST)
+            body = self._read_json_body(raw)
+            if body is None:
+                return
             if (body.get("email") or "").strip().lower() != self.email.lower() or body.get("password") != self.password:
                 return self.send_json({"message": "Incorrect email or password", "statusCode": 401,
                                        "error": "Unauthorized"}, HTTPStatus.UNAUTHORIZED)
@@ -441,6 +568,29 @@ class Handler(BaseHTTPRequestHandler):
             with self.sessions_guard:
                 self.sessions.discard(token)
             return self.send_json({"successful": True, "redirectUri": "/auth/login"})
+
+        if not self._is_authorized():
+            return self.send_json({"message": "Invalid session", "statusCode": 401,
+                                   "error": "Unauthorized"}, HTTPStatus.UNAUTHORIZED)
+
+        if path == "/search/smart":
+            body = self._read_json_body(raw)
+            if body is None:
+                return
+            matches = self.library.search_smart(str(body.get("query") or ""))
+            return self.send_json({
+                "albums": {"total": 0, "count": 0, "items": []},
+                "assets": self._paginate_search(matches, body),
+            })
+
+        if path == "/search/metadata":
+            body = self._read_json_body(raw)
+            if body is None:
+                return
+            matches = self.library.search_metadata(body)
+            return self.send_json({
+                "assets": self._paginate_search(matches, body, use_cursor=True),
+            })
 
         return self.not_found()
 
@@ -468,6 +618,10 @@ class Handler(BaseHTTPRequestHandler):
                                    "profileImagePath": "profile.jpg"})
         if len(parts) == 3 and parts[0] == "users" and parts[2] == "profile-image":
             return self.send_image(f"profile-{parts[1]}", lambda out: self.render_avatar(out, "#5c6bc0", "DU"))
+        if path == "/memories":
+            return self.send_json([self.memory_response(memory) for memory in self.library.memories])
+        if path == "/search/cities":
+            return self.send_json([self.asset_response(asset) for asset in self.library.city_assets()])
         if path == "/albums":
             albums = self.library.visible_albums()
             if self.legacy_albums:
@@ -542,16 +696,47 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file_range(video, "video/mp4")
         return self.not_found()
 
-    def bucket_response(self, assets):
-        def duration(asset):
-            ms = asset["duration_ms"]
-            if ms is None:
-                return None
-            if not self.legacy_durations:
-                return ms
-            seconds = ms / 1000
-            return "%d:%02d:%09.6f" % (seconds // 3600, seconds % 3600 // 60, seconds % 60)
+    def format_duration(self, asset):
+        ms = asset["duration_ms"]
+        if ms is None:
+            return None
+        if not self.legacy_durations:
+            return ms
+        seconds = ms / 1000
+        return "%d:%02d:%09.6f" % (seconds // 3600, seconds % 3600 // 60, seconds % 60)
 
+    def asset_response(self, asset):
+        return {
+            "id": asset["id"],
+            "ownerId": self.library.user_id,
+            "type": "VIDEO" if asset["is_video"] else "IMAGE",
+            "fileCreatedAt": asset["utc"].isoformat(timespec="milliseconds") + "Z",
+            "localDateTime": asset["local"].isoformat(timespec="milliseconds") + "Z",
+            "isFavorite": asset["is_favorite"],
+            "isTrashed": False,
+            "isArchived": False,
+            "duration": self.format_duration(asset),
+            "thumbhash": asset["thumbhash"],
+            "visibility": "timeline",
+            "exifInfo": {
+                "city": asset["city"],
+                "state": None,
+                "country": asset["country"],
+            },
+        }
+
+    def memory_response(self, memory):
+        return {
+            "id": memory["id"],
+            "type": memory["type"],
+            "data": {"year": memory["year"]},
+            "memoryAt": memory["memory_at"].isoformat(timespec="milliseconds") + "Z",
+            "isSaved": False,
+            "ownerId": self.library.user_id,
+            "assets": [self.asset_response(a) for a in memory["assets"]],
+        }
+
+    def bucket_response(self, assets):
         return {
             "id": [asset["id"] for asset in assets],
             "ownerId": [self.library.user_id for _ in assets],
@@ -565,7 +750,7 @@ class Handler(BaseHTTPRequestHandler):
             "fileCreatedAt": [asset["utc"].isoformat(timespec="milliseconds") for asset in assets],
             "createdAt": [asset["utc"].isoformat(timespec="milliseconds") for asset in assets],
             "localOffsetHours": [asset["offset"] for asset in assets],
-            "duration": [duration(asset) for asset in assets],
+            "duration": [self.format_duration(asset) for asset in assets],
             "projectionType": [None for _ in assets],
             "livePhotoVideoId": [None for _ in assets],
             "city": [asset["city"] for asset in assets],

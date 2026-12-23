@@ -1,8 +1,10 @@
 <resources>
     <string name="app_name">ImmichTV</string>
     <string name="nav_home">Home</string>
+    <string name="nav_favorites">Favorites</string>
     <string name="nav_albums">Albums</string>
     <string name="nav_people">People</string>
+    <string name="nav_search">Search</string>
     <string name="settings">Settings</string>
     <string name="profile">Profile</string>
     <string name="switch_profile">Switch profile</string>
@@ -90,6 +92,7 @@
         <item quantity="one">%s item</item>
         <item quantity="other">%s items</item>
     </plurals>
+    <string name="item_count_at_least">%1$s+ items</string>
     <string name="album_shared">Shared</string>
     <string name="album_shared_by">Shared by %1$s</string>
     <string name="people_empty">No named people yet. Name people in Immich to see them here.</string>
@@ -122,4 +125,27 @@
     <string name="error_load_people">Couldn\'t load people. %1$s</string>
     <string name="error_load_person">Couldn\'t load this person. %1$s</string>
     <string name="error_person_unavailable">This person isn\'t available anymore. They may have been removed or merged with someone else.</string>
+    <string name="favorites_empty">No favorites yet. Photos and videos you favorite in Immich will show up here.</string>
+    <string name="memories_title">Memories</string>
+    <plurals name="memory_years_ago">
+        <item quantity="one">%1$d year ago</item>
+        <item quantity="other">%1$d years ago</item>
+    </plurals>
+    <string name="memory_birthday_title">%1$s\'s birthday</string>
+    <string name="memory_title_fallback">Memory</string>
+    <string name="search_placeholder">Search photos, places, objects…</string>
+    <string name="search_action">Search</string>
+    <string name="search_voice">Voice search</string>
+    <string name="search_voice_prompt">Search your photos</string>
+    <string name="search_clear">Clear search</string>
+    <string name="search_results_title">Results for “%1$s”</string>
+    <string name="search_empty">No photos matched “%1$s”.</string>
+    <string name="search_error">Couldn\'t search your photos. %1$s</string>
+    <string name="search_smart_unavailable">Smart search isn\'t available on this Immich server.</string>
+    <string name="places_title">Places</string>
+    <string name="places_empty">No places yet. Photos with location info will show up here.</string>
+    <string name="place_empty">No photos from %1$s.</string>
+    <string name="error_load_places">Couldn\'t load places. %1$s</string>
+    <string name="error_load_place">Couldn\'t load photos from %1$s. %2$s</string>
+    <string name="error_load_more_photos">Couldn\'t load more photos. %1$s</string>
 </resources>

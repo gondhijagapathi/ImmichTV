@@ -23,5 +23,8 @@ data class TimelineQuery(
     companion object {
         /** The user's whole library, like the Photos tab of the Immich apps. */
         val Library = TimelineQuery(visibility = "timeline", withPartners = true, withStacked = true)
+
+        /** The user's favorited photos and videos, like the Favorites view of the Immich apps. */
+        val Favorites = TimelineQuery(isFavorite = true, visibility = "timeline", withStacked = true)
     }
 }
