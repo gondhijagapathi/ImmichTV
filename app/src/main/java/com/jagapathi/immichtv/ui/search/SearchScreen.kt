@@ -420,6 +420,8 @@ private fun SearchResultsContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                val viewerPreferences by viewModel.viewerPreferences.collectAsStateWithLifecycle()
+                val slideshowPreferences by viewModel.slideshowPreferences.collectAsStateWithLifecycle()
                 AssetResultGrid(
                     assets = state.assets,
                     apiBaseUrl = state.apiBaseUrl,
@@ -435,6 +437,12 @@ private fun SearchResultsContent(
                     onSignInAgain = onSignInAgain,
                     requestInitialFocus = requestFocus,
                     onViewerOpenChange = onViewerOpenChange,
+                    fullsizeUrl = viewModel::fullsizeUrl,
+                    viewerPreferences = viewerPreferences,
+                    slideshowPreferences = slideshowPreferences,
+                    onUpdateSlideshowPreferences = viewModel::updateSlideshowPreferences,
+                    loadAssetInfo = viewModel::loadAssetInfo,
+                    loadStack = viewModel::loadStack,
                     modifier = Modifier.weight(1f)
                 )
             }

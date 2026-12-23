@@ -66,7 +66,12 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 @OptIn(UnstableApi::class)
 @Composable
-internal fun VideoSurface(player: Player, placeholder: @Composable () -> Unit) {
+internal fun VideoSurface(
+    player: Player,
+    showBuffering: Boolean = true,
+    showError: Boolean = true,
+    placeholder: @Composable () -> Unit
+) {
     val playbackState = rememberPlaybackState(player)
     val error = rememberErrorState(player).error
     val presentation = rememberPresentationState(player)
@@ -75,8 +80,8 @@ internal fun VideoSurface(player: Player, placeholder: @Composable () -> Unit) {
         VideoSurfaceView(player, Modifier.resizeWithContentScale(ContentScale.Fit, presentation.videoSizeDp))
         if (presentation.coverSurface) placeholder()
         when {
-            error != null -> VideoError(error)
-            playbackState == Player.STATE_BUFFERING -> CircularProgressIndicator()
+            error != null && showError -> VideoError(error)
+            playbackState == Player.STATE_BUFFERING && showBuffering -> CircularProgressIndicator()
         }
     }
 }
@@ -136,7 +141,10 @@ internal fun VideoControls(
     onNext: () -> Unit,
     requestFocus: Boolean,
     onFocusRequested: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onStartSlideshow: (() -> Unit)? = null,
+    onToggleStack: (() -> Unit)? = null,
+    onOpenDetails: (() -> Unit)? = null
 ) {
     val playPause = rememberPlayPauseButtonState(player)
     val isEnded = rememberPlaybackState(player) == Player.STATE_ENDED
@@ -214,6 +222,27 @@ internal fun VideoControls(
                     }
                 }
             )
+            if (onStartSlideshow != null) {
+                ControlButton(
+                    R.drawable.ic_slideshow,
+                    R.string.slideshow_start,
+                    onClick = onStartSlideshow
+                )
+            }
+            if (onToggleStack != null) {
+                ControlButton(
+                    R.drawable.ic_layers,
+                    R.string.stack_badge,
+                    onClick = onToggleStack
+                )
+            }
+            if (onOpenDetails != null) {
+                ControlButton(
+                    R.drawable.ic_info,
+                    R.string.viewer_details,
+                    onClick = onOpenDetails
+                )
+            }
         }
     }
 }
@@ -269,7 +298,7 @@ private val ProgressTrackColor = Color.White.copy(alpha = 0.25f)
 private val ProgressBufferedColor = Color.White.copy(alpha = 0.4f)
 
 @Composable
-private fun ControlButton(
+internal fun ControlButton(
     @DrawableRes icon: Int,
     @StringRes label: Int,
     onClick: () -> Unit,
@@ -296,7 +325,7 @@ private fun ControlButton(
 /** The player's [Player.getPlaybackState], kept up to date. */
 @OptIn(UnstableApi::class)
 @Composable
-private fun rememberPlaybackState(player: Player): Int {
+internal fun rememberPlaybackState(player: Player): Int {
     var state by remember(player) { mutableIntStateOf(player.playbackState) }
     LaunchedEffect(player) {
         state = player.playbackState

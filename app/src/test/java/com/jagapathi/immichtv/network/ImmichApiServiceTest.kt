@@ -703,4 +703,68 @@ class ImmichApiServiceTest {
         assertTrue(metaCursorBody.contains("\"cursor\":\"cur-2\""))
         assertFalse(metaCursorBody.contains("\"page\""))
     }
+
+    @Test
+    fun `getAssetInfo, getStack, and Fullsize thumbnail URLs work and respect explicit timeline credentials`() = runBlocking {
+        val captured = mutableListOf<HttpRequestData>()
+        val client = jsonClient { request ->
+            captured += request
+            val body = when (request.url.encodedPath) {
+                "/api/assets/asset-1" -> """{
+                    "id": "asset-1",
+                    "originalFileName": "IMG_1234.JPG",
+                    "type": "IMAGE",
+                    "width": 4032,
+                    "height": 3024,
+                    "livePhotoVideoId": "live-1",
+                    "stack": {"id": "stk-1", "assetCount": 2, "primaryAssetId": "asset-1"},
+                    "exifInfo": {
+                        "make": "Sony",
+                        "model": "ILCE-7M4",
+                        "lensModel": "FE 35mm F1.4 GM",
+                        "fNumber": 1.4,
+                        "focalLength": 35.0,
+                        "iso": 200,
+                        "exposureTime": "1/500",
+                        "fileSizeInByte": 5242880,
+                        "city": "Goa",
+                        "country": "India"
+                    },
+                    "people": [{"id": "p1", "name": "Asha", "isHidden": false}]
+                }"""
+                "/api/stacks/stk-1" -> """{
+                    "id": "stk-1",
+                    "primaryAssetId": "asset-1",
+                    "assets": [
+                        {"id": "asset-1", "type": "IMAGE", "localDateTime": "2024-08-15T10:00:00.000Z"},
+                        {"id": "asset-2", "type": "IMAGE", "localDateTime": "2024-08-15T10:00:01.000Z"}
+                    ]
+                }"""
+                "/api/timeline/buckets" -> """[{"timeBucket": "2025-02-01", "count": 1}]"""
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+            respond(body, HttpStatusCode.OK, jsonHeaders)
+        }
+        val api = ImmichApiService(client, mockConfig)
+
+        val detail = api.getAssetInfo("asset-1")
+        assertEquals("IMG_1234.JPG", detail.originalFileName)
+        assertEquals("Sony", detail.exifInfo?.make)
+        assertEquals("live-1", detail.livePhotoVideoId)
+        assertEquals(2, detail.stack?.assetCount)
+        assertEquals("Asha", detail.people.single().name)
+
+        val stack = api.getStack("stk-1")
+        assertEquals("stk-1", stack.id)
+        assertEquals(listOf("asset-1", "asset-2"), stack.assets.map { it.id })
+
+        assertEquals(
+            "http://localhost/api/assets/asset-1/thumbnail?size=fullsize",
+            api.getAssetThumbnailUrl("asset-1", ImmichApiService.ThumbnailSize.Fullsize)
+        )
+
+        api.getTimeBuckets(TimelineQuery.Favorites, serverUrl = "https://other.local", accessToken = "other-tok")
+        assertEquals("other.local", captured[2].url.host)
+        assertEquals("Bearer other-tok", captured[2].headers[HttpHeaders.Authorization])
+    }
 }

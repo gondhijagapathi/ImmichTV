@@ -43,6 +43,15 @@ class PreferenceRepository(
     private val _theme = MutableStateFlow(AppTheme.System)
     val theme: StateFlow<AppTheme> = _theme.asStateFlow()
 
+    private val _viewerPreferences = MutableStateFlow(ViewerPreferences())
+    val viewerPreferences: StateFlow<ViewerPreferences> = _viewerPreferences.asStateFlow()
+
+    private val _slideshowPreferences = MutableStateFlow(SlideshowPreferences())
+    val slideshowPreferences: StateFlow<SlideshowPreferences> = _slideshowPreferences.asStateFlow()
+
+    private val _screensaverPreferences = MutableStateFlow(ScreensaverPreferences())
+    val screensaverPreferences: StateFlow<ScreensaverPreferences> = _screensaverPreferences.asStateFlow()
+
     init {
         scope.launch {
             val initial = try {
@@ -56,7 +65,7 @@ class PreferenceRepository(
     }
 
     override val credentials: ImmichCredentials?
-        get() = _settings.value?.activeProfile?.credentials
+        get() = _activeProfile.value?.credentials
 
     override val baseUrl: String?
         get() = credentials?.serverUrl
@@ -101,7 +110,16 @@ class PreferenceRepository(
                 existing != null && settings.activeProfileId == existing.id -> merged.id
                 else -> settings.activeProfile?.id ?: merged.id
             }
-            settings.copy(profiles = updatedProfiles, activeProfileId = nextActiveId)
+            val nextScreensaver = if (existing != null && settings.screensaver.profileId == existing.id) {
+                settings.screensaver.copy(profileId = merged.id)
+            } else {
+                settings.screensaver
+            }
+            settings.copy(
+                profiles = updatedProfiles,
+                activeProfileId = nextActiveId,
+                screensaver = nextScreensaver
+            )
         }
         return replaced
     }
@@ -147,10 +165,18 @@ class PreferenceRepository(
         updateSettings { settings ->
             if (settings.profiles.none { it.id == profileId }) return@updateSettings settings
             updated = true
+            // Adding or changing a PIN revokes any previous PIN-bypass opt-in on the screensaver
+            // so newly locked photos never appear without explicit re-confirmation.
+            val nextScreensaver = if (pin != null && settings.screensaver.profileId == profileId) {
+                settings.screensaver.copy(allowWhenPinLocked = false)
+            } else {
+                settings.screensaver
+            }
             settings.copy(
                 profiles = settings.profiles.map {
                     if (it.id == profileId) it.copy(pinHash = pin) else it
-                }
+                },
+                screensaver = nextScreensaver
             )
         }
         return updated
@@ -161,9 +187,15 @@ class PreferenceRepository(
         var wasActive = false
         updateSettings { settings ->
             wasActive = settings.activeProfileId == profileId
+            val nextScreensaver = if (settings.screensaver.profileId == profileId) {
+                settings.screensaver.copy(enabled = false, profileId = null, allowWhenPinLocked = false)
+            } else {
+                settings.screensaver
+            }
             settings.copy(
                 profiles = settings.profiles.filterNot { it.id == profileId },
-                activeProfileId = settings.activeProfileId.takeIf { it != profileId }
+                activeProfileId = settings.activeProfileId.takeIf { it != profileId },
+                screensaver = nextScreensaver
             )
         }
         return wasActive
@@ -172,15 +204,52 @@ class PreferenceRepository(
     suspend fun clearCredentials() {
         updateSettings { settings ->
             val activeId = settings.activeProfileId ?: return@updateSettings settings
+            val nextScreensaver = if (settings.screensaver.profileId == activeId) {
+                settings.screensaver.copy(enabled = false, profileId = null, allowWhenPinLocked = false)
+            } else {
+                settings.screensaver
+            }
             settings.copy(
                 profiles = settings.profiles.filterNot { it.id == activeId },
-                activeProfileId = null
+                activeProfileId = null,
+                screensaver = nextScreensaver
             )
         }
     }
 
     suspend fun setTheme(theme: AppTheme) {
         updateSettings { it.copy(theme = theme) }
+    }
+
+    suspend fun updateViewerPreferences(transform: (ViewerPreferences) -> ViewerPreferences) {
+        updateSettings { it.copy(viewer = transform(it.viewer)) }
+    }
+
+    suspend fun updateSlideshowPreferences(transform: (SlideshowPreferences) -> SlideshowPreferences) {
+        updateSettings { settings ->
+            val next = transform(settings.slideshow)
+            settings.copy(
+                slideshow = next.copy(
+                    intervalSeconds = SlideshowPreferences.normalizeInterval(next.intervalSeconds)
+                )
+            )
+        }
+    }
+
+    suspend fun updateScreensaverPreferences(transform: (ScreensaverPreferences) -> ScreensaverPreferences) {
+        updateSettings { settings ->
+            val next = transform(settings.screensaver)
+            val validProfile = next.profileId?.takeIf { id -> settings.profiles.any { it.id == id } }
+            val profileChanged = validProfile != settings.screensaver.profileId
+            settings.copy(
+                screensaver = next.copy(
+                    enabled = next.enabled && validProfile != null,
+                    profileId = validProfile,
+                    allowWhenPinLocked = next.allowWhenPinLocked && validProfile != null && !profileChanged,
+                    intervalSeconds = SlideshowPreferences.normalizeInterval(next.intervalSeconds)
+                )
+            )
+        }
     }
 
     private suspend fun updateSettings(transform: (AppSettings) -> AppSettings): AppSettings =
@@ -199,6 +268,9 @@ class PreferenceRepository(
             _profiles.value = newSettings.profiles
             _activeProfile.value = newSettings.activeProfile
             _theme.value = newSettings.theme
+            _viewerPreferences.value = newSettings.viewer
+            _slideshowPreferences.value = newSettings.slideshow
+            _screensaverPreferences.value = newSettings.screensaver
             _settings.value = newSettings
             _isLoaded.value = true
         }

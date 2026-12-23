@@ -33,17 +33,23 @@ import com.jagapathi.immichtv.R
 internal class TileBadges(
     val play: Painter,
     val favorite: Painter,
+    val livePhoto: Painter,
+    val stack: Painter,
     val textMeasurer: TextMeasurer,
     val textStyle: TextStyle,
     val videoLabel: String,
     val favoriteLabel: String,
-    val videoFavoriteLabel: String
+    val livePhotoLabel: String,
+    val stackLabel: String
 ) {
-    fun contentDescriptionFor(asset: TimelineAsset): String? = when {
-        !asset.isImage && asset.isFavorite -> videoFavoriteLabel
-        !asset.isImage -> videoLabel
-        asset.isFavorite -> favoriteLabel
-        else -> null
+    fun contentDescriptionFor(asset: TimelineAsset): String? {
+        val parts = buildList {
+            if (!asset.isImage) add(videoLabel)
+            if (asset.isImage && asset.livePhotoVideoId != null) add(livePhotoLabel)
+            if (asset.stackId != null && asset.stackCount > 1) add("$stackLabel (${asset.stackCount})")
+            if (asset.isFavorite) add(favoriteLabel)
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
     }
 }
 
@@ -51,19 +57,26 @@ internal class TileBadges(
 internal fun rememberTileBadges(): TileBadges {
     val play = painterResource(R.drawable.ic_play_arrow)
     val favorite = painterResource(R.drawable.ic_favorite)
+    val livePhoto = painterResource(R.drawable.ic_motion_photos_on)
+    val stack = painterResource(R.drawable.ic_layers)
     val textMeasurer = rememberTextMeasurer()
     val textStyle = MaterialTheme.typography.labelSmall
     val videoLabel = stringResource(R.string.video)
     val favoriteLabel = stringResource(R.string.favorite)
-    return remember(play, favorite, textMeasurer, textStyle, videoLabel, favoriteLabel) {
+    val livePhotoLabel = stringResource(R.string.live_photo)
+    val stackLabel = stringResource(R.string.stack_badge)
+    return remember(play, favorite, livePhoto, stack, textMeasurer, textStyle, videoLabel, favoriteLabel, livePhotoLabel, stackLabel) {
         TileBadges(
             play = play,
             favorite = favorite,
+            livePhoto = livePhoto,
+            stack = stack,
             textMeasurer = textMeasurer,
             textStyle = textStyle.copy(color = Color.White),
             videoLabel = videoLabel,
             favoriteLabel = favoriteLabel,
-            videoFavoriteLabel = "$videoLabel, $favoriteLabel"
+            livePhotoLabel = livePhotoLabel,
+            stackLabel = stackLabel
         )
     }
 }
@@ -71,13 +84,16 @@ internal fun rememberTileBadges(): TileBadges {
 /** Draws [asset]'s badges, if it has any, over the tile's content. */
 internal fun Modifier.assetBadges(asset: TimelineAsset, badges: TileBadges): Modifier {
     val isVideo = !asset.isImage
-    if (!isVideo && !asset.isFavorite) return this
+    val isLivePhoto = asset.isImage && asset.livePhotoVideoId != null
+    val isStacked = asset.stackId != null && asset.stackCount > 1
+    if (!isVideo && !isLivePhoto && !isStacked && !asset.isFavorite) return this
     return drawWithCache {
         val padding = BadgePadding.toPx()
         val iconSize = Size(BadgeIconSize.toPx(), BadgeIconSize.toPx())
         val shadeHeight = size.height * 0.3f
         val shadeSize = Size(size.width, shadeHeight)
-        val topShade = if (isVideo) Brush.verticalGradient(TopShadeColors, startY = 0f, endY = shadeHeight) else null
+        val hasTopBadge = isVideo || isLivePhoto || isStacked
+        val topShade = if (hasTopBadge) Brush.verticalGradient(TopShadeColors, startY = 0f, endY = shadeHeight) else null
         val bottomShadeTop = size.height - shadeHeight
         val bottomShade = if (asset.isFavorite) {
             Brush.verticalGradient(BottomShadeColors, startY = bottomShadeTop, endY = size.height)
@@ -89,11 +105,29 @@ internal fun Modifier.assetBadges(asset: TimelineAsset, badges: TileBadges): Mod
         } else {
             null
         }
+        val stackCountText = if (isStacked) {
+            badges.textMeasurer.measure(asset.stackCount.toString(), badges.textStyle)
+        } else {
+            null
+        }
         onDrawWithContent {
             drawContent()
             // Shade only the strip(s) that actually hold a badge so the middle 40% isn't overdrawn.
             if (topShade != null) drawRect(topShade, size = shadeSize)
             if (bottomShade != null) drawRect(bottomShade, topLeft = Offset(0f, bottomShadeTop), size = shadeSize)
+            if (isStacked) {
+                val lineHeight = maxOf(stackCountText?.size?.height?.toFloat() ?: 0f, iconSize.height)
+                drawIcon(badges.stack, Offset(padding, padding + (lineHeight - iconSize.height) / 2), iconSize)
+                if (stackCountText != null) {
+                    drawText(
+                        stackCountText,
+                        topLeft = Offset(
+                            padding + iconSize.width + 2.dp.toPx(),
+                            padding + (lineHeight - stackCountText.size.height) / 2
+                        )
+                    )
+                }
+            }
             if (isVideo) {
                 // The length (when known) then the play icon, centred on one line in the top right corner.
                 val lineHeight = maxOf(durationText?.size?.height?.toFloat() ?: 0f, iconSize.height)
@@ -108,6 +142,8 @@ internal fun Modifier.assetBadges(asset: TimelineAsset, badges: TileBadges): Mod
                     )
                 }
                 drawIcon(badges.play, Offset(iconLeft, padding + (lineHeight - iconSize.height) / 2), iconSize)
+            } else if (isLivePhoto) {
+                drawIcon(badges.livePhoto, Offset(size.width - padding - iconSize.width, padding), iconSize)
             }
             if (asset.isFavorite) {
                 drawIcon(badges.favorite, Offset(padding, size.height - padding - iconSize.height), iconSize)

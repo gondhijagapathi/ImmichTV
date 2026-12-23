@@ -56,10 +56,17 @@ FAVORITE_PEOPLE = {"Meera"}
 EXTRA_PEOPLE = ["Venkata Subrahmanyam Chandrasekhar", ""]
 ALBUM_NAMES = ["Goa trip", "Diwali at home", "Tokyo", "Karthik's birthday", "Weekend in Paris", "Monsoon walks",
                "New York", "Graduation day", "Hyderabad food crawl", "Family reunion", "London"]
+FULLSIZE_SIZE = 2160
 PREVIEW_SIZE = 1440
 THUMBNAIL_SIZE = 250
 VIDEO_SIZE = 960
 PHOTO_TYPES = {".jpg", ".jpeg", ".png", ".webp"}
+CAMERAS = [
+    ("Apple", "iPhone 15 Pro", "iPhone 15 Pro back triple camera 6.765mm f/1.78", 1.78, 24.0, 125, "1/250"),
+    ("Sony", "ILCE-7M4", "FE 35mm F1.4 GM", 1.4, 35.0, 200, "1/500"),
+    ("Google", "Pixel 9 Pro", "Pixel 9 Pro back camera 6.9mm f/1.68", 1.68, 25.0, 80, "1/1000"),
+    ("Canon", "Canon EOS R6", "RF 50mm F1.8 STM", 2.0, 50.0, 400, "1/125"),
+]
 
 
 def find_font(pattern):
@@ -272,7 +279,52 @@ class Library:
         for number, asset in enumerate(self.assets, start=1):
             asset["number"] = number
             asset["thumbhash"] = gradient_thumbhash(asset["top"], asset["bottom"], asset["ratio"])
+            make, model, lens, f_num, focal, iso, exposure = CAMERAS[number % len(CAMERAS)]
+            base_w = 4032 if asset["ratio"] >= 1 else 3024
+            base_h = max(1, round(base_w / asset["ratio"]))
+            asset["width"] = base_w
+            asset["height"] = base_h
+            asset["file_size"] = 2_400_000 + (number % 17) * 210_000
+            asset["file_name"] = f"IMG_{number:04d}.MP4" if asset["is_video"] else f"IMG_{number:04d}.JPG"
+            asset["camera"] = {
+                "make": make,
+                "model": model,
+                "lens": lens,
+                "fNumber": f_num,
+                "focalLength": focal,
+                "iso": iso,
+                "exposureTime": exposure,
+            }
+            asset["live_photo_video_id"] = None
+            asset["stack_id"] = None
+            asset["stack_count"] = 0
+            asset["stack_child"] = False
+
         self.by_id = {asset["id"]: asset for asset in self.assets}
+
+        # Group a few consecutive image shots into stacks for Stack Strip testing.
+        stack_rng = random.Random(seed + 5)
+        self.stacks = {}
+        i = 0
+        while i + 2 < len(self.assets) and len(self.stacks) < 6:
+            group = self.assets[i:i + 3]
+            if all(not a["is_video"] and a["stack_id"] is None for a in group):
+                stack_id = str(uuid.UUID(int=stack_rng.getrandbits(128), version=4))
+                primary = group[0]
+                primary["stack_id"] = stack_id
+                primary["stack_count"] = len(group)
+                for child in group[1:]:
+                    child["stack_id"] = stack_id
+                    child["stack_count"] = len(group)
+                    child["stack_child"] = True
+                self.stacks[stack_id] = {
+                    "id": stack_id,
+                    "primary_id": primary["id"],
+                    "assets": group,
+                }
+                i += 15
+            else:
+                i += 1
 
         self.me = {"id": self.user_id, "name": "Demo User", "email": "demo@example.com"}
         self.friend = {"id": str(uuid.UUID(int=rng.getrandbits(128), version=4)), "name": "Asha Rao",
@@ -281,6 +333,19 @@ class Library:
         self.albums = self.make_albums(rng, [name for name in themes if name] or ALBUM_NAMES)
         if themes:
             self.use_photos(themes, random.Random(seed + 2))
+        # Attach companion short motion clips AFTER use_photos() so --photos Live Photos inherit real photo paths.
+        live_rng = random.Random(seed + 4)
+        for index, asset in enumerate(self.assets):
+            if not asset["is_video"] and not asset["stack_child"] and index % 10 == 4:
+                clip_id = str(uuid.UUID(int=live_rng.getrandbits(128), version=4))
+                asset["live_photo_video_id"] = clip_id
+                self.by_id[clip_id] = {
+                    **asset,
+                    "id": clip_id,
+                    "is_video": True,
+                    "duration_ms": 2_000,
+                    "live_photo_video_id": None,
+                }
         self.memories = self.make_memories(random.Random(seed + 3))
 
     def make_memories(self, rng):
@@ -377,6 +442,8 @@ class Library:
 
     def filtered(self, params):
         assets = self.assets
+        if params.get("withStacked") == "true":
+            assets = [asset for asset in assets if not asset.get("stack_child")]
         if params.get("albumId"):
             album = self.album(params["albumId"])
             album_ids = {asset["id"] for asset in album["assets"]} if album else set()
@@ -397,6 +464,9 @@ class Library:
         """Pretends each person is in a different share of the photos: the first in every third, and so on."""
         index = next((i for i, person in enumerate(self.people) if person["id"] == person_id), None)
         return set() if index is None else {asset["id"] for asset in self.assets[index::index + 3]}
+
+    def people_for_asset(self, asset_id):
+        return [person for person in self.people if asset_id in self.person_asset_ids(person["id"])]
 
     def city_assets(self):
         """One representative (newest) asset per distinct city in the library."""
@@ -676,11 +746,31 @@ class Handler(BaseHTTPRequestHandler):
             if params.get("order") == "asc":
                 assets.reverse()
             return self.send_json(self.bucket_response(assets))
+        if len(parts) == 2 and parts[0] == "stacks":
+            stack = self.library.stacks.get(parts[1])
+            if stack is None:
+                return self.not_found()
+            return self.send_json({
+                "id": stack["id"],
+                "primaryAssetId": stack["primary_id"],
+                "assets": [self.asset_response(a) for a in stack["assets"]],
+            })
+        if len(parts) == 2 and parts[0] == "assets":
+            asset = self.library.by_id.get(parts[1])
+            if asset is None:
+                return self.not_found()
+            return self.send_json(self.asset_detail_response(asset))
         if len(parts) == 3 and parts[0] == "assets" and parts[2] == "thumbnail":
             asset = self.library.by_id.get(parts[1])
             if asset is None:
                 return self.not_found()
-            size = PREVIEW_SIZE if params.get("size") == "preview" else THUMBNAIL_SIZE
+            requested_size = params.get("size")
+            if requested_size == "fullsize":
+                size = FULLSIZE_SIZE
+            elif requested_size == "preview":
+                size = PREVIEW_SIZE
+            else:
+                size = THUMBNAIL_SIZE
             return self.send_image(f"{self.cache_name(asset)}-{size}", lambda out: self.render_asset(out, asset, size))
         if len(parts) == 4 and parts[0] == "assets" and parts[2:] == ["video", "playback"]:
             asset = self.library.by_id.get(parts[1])
@@ -706,9 +796,19 @@ class Handler(BaseHTTPRequestHandler):
         return "%d:%02d:%09.6f" % (seconds // 3600, seconds % 3600 // 60, seconds % 60)
 
     def asset_response(self, asset):
+        stack = None
+        if asset.get("stack_id") and asset.get("stack_count", 0) > 1:
+            stack_entry = self.library.stacks.get(asset["stack_id"])
+            stack = {
+                "id": asset["stack_id"],
+                "assetCount": asset["stack_count"],
+                "primaryAssetId": stack_entry["primary_id"] if stack_entry else asset["id"],
+            }
+        cam = asset.get("camera") or {}
         return {
             "id": asset["id"],
             "ownerId": self.library.user_id,
+            "originalFileName": asset.get("file_name"),
             "type": "VIDEO" if asset["is_video"] else "IMAGE",
             "fileCreatedAt": asset["utc"].isoformat(timespec="milliseconds") + "Z",
             "localDateTime": asset["local"].isoformat(timespec="milliseconds") + "Z",
@@ -717,13 +817,35 @@ class Handler(BaseHTTPRequestHandler):
             "isArchived": False,
             "duration": self.format_duration(asset),
             "thumbhash": asset["thumbhash"],
+            "livePhotoVideoId": asset.get("live_photo_video_id"),
             "visibility": "timeline",
+            "width": asset.get("width"),
+            "height": asset.get("height"),
+            "stack": stack,
             "exifInfo": {
+                "make": cam.get("make"),
+                "model": cam.get("model"),
+                "lensModel": cam.get("lens"),
+                "fNumber": cam.get("fNumber"),
+                "focalLength": cam.get("focalLength"),
+                "iso": cam.get("iso"),
+                "exposureTime": cam.get("exposureTime"),
+                "exifImageWidth": asset.get("width"),
+                "exifImageHeight": asset.get("height"),
+                "fileSizeInByte": asset.get("file_size"),
                 "city": asset["city"],
                 "state": None,
                 "country": asset["country"],
             },
         }
+
+    def asset_detail_response(self, asset):
+        detail = self.asset_response(asset)
+        detail["people"] = [
+            {"id": p["id"], "name": p["name"], "isHidden": False}
+            for p in self.library.people_for_asset(asset["id"])
+        ]
+        return detail
 
     def memory_response(self, memory):
         return {
@@ -752,7 +874,13 @@ class Handler(BaseHTTPRequestHandler):
             "localOffsetHours": [asset["offset"] for asset in assets],
             "duration": [self.format_duration(asset) for asset in assets],
             "projectionType": [None for _ in assets],
-            "livePhotoVideoId": [None for _ in assets],
+            "livePhotoVideoId": [asset.get("live_photo_video_id") for asset in assets],
+            "stack": [
+                [asset["stack_id"], str(asset["stack_count"])]
+                if asset.get("stack_id") and not asset.get("stack_child") and asset.get("stack_count", 0) > 1
+                else None
+                for asset in assets
+            ],
             "city": [asset["city"] for asset in assets],
             "country": [asset["country"] for asset in assets],
         }

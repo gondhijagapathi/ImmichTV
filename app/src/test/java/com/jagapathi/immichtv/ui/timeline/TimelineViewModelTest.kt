@@ -468,4 +468,35 @@ class TimelineViewModelTest {
         assertEquals(3, finalState.layout.months.single().count)
         assertFalse(viewModel.isRefreshing.value)
     }
+
+    @Test
+    fun `fullsizeUrl uses loaded API base and loadStack filters out non-timeline assets`() = runBlocking {
+        val viewModel = viewModel { request ->
+            when (request.url.encodedPath) {
+                "/api/timeline/buckets" -> respondJson(buckets)
+                "/api/stacks/stk-1" -> respondJson(
+                    """{
+                        "id": "stk-1",
+                        "primaryAssetId": "ok-1",
+                        "assets": [
+                            {"id": "ok-1", "type": "IMAGE", "localDateTime": "2024-05-01T10:00:00.000Z"},
+                            {"id": "trashed", "type": "IMAGE", "localDateTime": "2024-05-01T10:00:01.000Z", "isTrashed": true},
+                            {"id": "archived", "type": "IMAGE", "localDateTime": "2024-05-01T10:00:02.000Z", "isArchived": true},
+                            {"id": "locked", "type": "IMAGE", "localDateTime": "2024-05-01T10:00:03.000Z", "visibility": "locked"},
+                            {"id": "ok-2", "type": "VIDEO", "localDateTime": "2024-05-01T10:00:04.000Z", "duration": 4000}
+                        ]
+                    }"""
+                )
+                else -> respondJson("{}", HttpStatusCode.NotFound)
+            }
+        }
+        viewModel.state.await { it is TimelineUiState.Ready }
+
+        assertEquals(
+            "http://immich.local/api/assets/ok-1/thumbnail?size=fullsize",
+            viewModel.fullsizeUrl("ok-1")
+        )
+        val stackAssets = viewModel.loadStack("stk-1")
+        assertEquals(listOf("ok-1", "ok-2"), stackAssets.map { it.id })
+    }
 }

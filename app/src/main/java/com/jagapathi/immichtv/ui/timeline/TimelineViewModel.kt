@@ -8,6 +8,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.data.PreferenceRepository
+import com.jagapathi.immichtv.data.SlideshowPreferences
+import com.jagapathi.immichtv.data.ViewerPreferences
+import com.jagapathi.immichtv.model.ImmichAssetDetailDto
 import com.jagapathi.immichtv.model.TimeBucketDto
 import com.jagapathi.immichtv.model.TimelineQuery
 import com.jagapathi.immichtv.network.ImmichApiService
@@ -66,7 +69,7 @@ data class MonthError(
 class TimelineViewModel @AssistedInject constructor(
     @Assisted private val query: TimelineQuery,
     private val apiService: ImmichApiService,
-    repository: PreferenceRepository,
+    private val repository: PreferenceRepository,
     private val videoPlayerFactory: VideoPlayerFactory,
     private val clock: MonotonicClock = MonotonicClock(SystemClock::elapsedRealtime)
 ) : ViewModel() {
@@ -392,11 +395,34 @@ class TimelineViewModel @AssistedInject constructor(
         }
     }
 
+    val viewerPreferences: StateFlow<ViewerPreferences> = repository.viewerPreferences
+    val slideshowPreferences: StateFlow<SlideshowPreferences> = repository.slideshowPreferences
+
+    fun updateSlideshowPreferences(transform: (SlideshowPreferences) -> SlideshowPreferences) {
+        viewModelScope.launch {
+            try {
+                repository.updateSlideshowPreferences(transform)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't save slideshow preferences", e)
+            }
+        }
+    }
+
+    suspend fun loadAssetInfo(assetId: String): ImmichAssetDetailDto = apiService.getAssetInfo(assetId)
+
+    suspend fun loadStack(stackId: String): List<TimelineAsset> =
+        apiService.getStack(stackId).assets.mapNotNull { it.toTimelineAsset() }
+
     fun thumbnailUrl(assetId: String): String? =
         loadedApiBaseUrl()?.let { "$it/assets/$assetId/thumbnail?size=${ThumbnailSize.Thumbnail.value}" }
 
     fun previewUrl(assetId: String): String? =
         loadedApiBaseUrl()?.let { "$it/assets/$assetId/thumbnail?size=${ThumbnailSize.Preview.value}" }
+
+    fun fullsizeUrl(assetId: String): String? =
+        loadedApiBaseUrl()?.let { "$it/assets/$assetId/thumbnail?size=${ThumbnailSize.Fullsize.value}" }
 
     fun videoUrl(assetId: String): String? =
         loadedApiBaseUrl()?.let { "$it/assets/$assetId/video/playback" }

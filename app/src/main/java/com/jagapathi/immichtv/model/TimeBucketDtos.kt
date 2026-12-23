@@ -1,6 +1,7 @@
 package com.jagapathi.immichtv.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 
 /** One month of a timeline as returned by `GET /api/timeline/buckets`. */
@@ -28,6 +29,9 @@ data class TimeBucketAssetsDto(
     /** Milliseconds on Immich v3 and later, an `H:MM:SS.ffffff` string before that. */
     val duration: List<JsonPrimitive?> = emptyList(),
     val thumbhash: List<String?> = emptyList(),
+    val livePhotoVideoId: List<String?> = emptyList(),
+    /** `[stackId, assetCount]` tuples for stacked primary assets, or null for standalone assets. */
+    val stack: List<JsonArray?> = emptyList(),
     val city: List<String?> = emptyList(),
     val country: List<String?> = emptyList()
 )
