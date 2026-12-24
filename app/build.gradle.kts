@@ -82,6 +82,15 @@ android {
                         "https://maven-central.storage-download.googleapis.com/maven2"
                     )
                 }
+                listOf(
+                    "immichtv.generateScreenshots",
+                    "immichtv.screenshots.serverUrl",
+                    "immichtv.screenshots.outputDir"
+                ).forEach { prop ->
+                    System.getProperty(prop)?.let { value ->
+                        it.systemProperty(prop, value)
+                    }
+                }
             }
         }
     }
