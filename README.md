@@ -95,7 +95,7 @@ To update, install a newer release the same way (or check **Settings → Server 
 updates** to get a QR code for the latest release page). You stay logged in across upgrades.
 
 Release APKs (v3.0+) are signed with a certificate whose SHA-256 fingerprint is
-`90:D6:DA:6A:43:64:B6:AC:67:82:DF:C8:77:8E:A1:4A:AC:91:BD:AB:D1:BB:06:5F:D2:D0:EA:61:C4:EC:F3:76`.
+`4E:1D:20:3F:34:1C:C2:8D:1D:64:59:0E:61:63:1E:71:C1:88:CD:A7:72:B7:54:81:CF:B8:0E:F9:5B:64:4F:49`.
 
 To build it yourself instead, see [Development](#development).
 
