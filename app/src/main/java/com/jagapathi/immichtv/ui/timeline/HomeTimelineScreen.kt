@@ -25,7 +25,8 @@ fun HomeTimelineScreen(
     onRefreshingChange: (Boolean) -> Unit,
     onSignInAgain: () -> Unit,
     modifier: Modifier = Modifier,
-    memoriesViewModel: MemoriesViewModel = hiltViewModel()
+    memoriesViewModel: MemoriesViewModel = hiltViewModel(),
+    timelineViewModel: TimelineViewModel? = null
 ) {
     val memoriesState by memoriesViewModel.state.collectAsStateWithLifecycle()
     var handledRefreshTick by remember { mutableIntStateOf(refreshTick) }
@@ -67,7 +68,8 @@ fun HomeTimelineScreen(
         onRefreshingChange = onRefreshingChange,
         onSignInAgain = onSignInAgain,
         suppressAutoRefresh = activeMemory != null,
-        header = memoriesHeader
+        header = memoriesHeader,
+        viewModel = timelineViewModel
     )
 
     activeMemory?.let { memory ->

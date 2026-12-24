@@ -118,13 +118,14 @@ fun PhotoTimeline(
     onRefreshingChange: (Boolean) -> Unit = {},
     onSignInAgain: (() -> Unit)? = null,
     suppressAutoRefresh: Boolean = false,
-    header: (@Composable () -> Unit)? = null
+    header: (@Composable () -> Unit)? = null,
+    viewModel: TimelineViewModel? = null
 ) {
-    val viewModel = hiltViewModel<TimelineViewModel, TimelineViewModel.Factory>(
+    val resolvedViewModel = viewModel ?: hiltViewModel<TimelineViewModel, TimelineViewModel.Factory>(
         key = "PhotoTimeline:$query"
     ) { factory -> factory.create(query) }
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val state by resolvedViewModel.state.collectAsStateWithLifecycle()
+    val isRefreshing by resolvedViewModel.isRefreshing.collectAsStateWithLifecycle()
     val currentOnRefreshingChange by rememberUpdatedState(onRefreshingChange)
     val currentSuppressAutoRefresh by rememberUpdatedState(suppressAutoRefresh)
     var handledRefreshTick by remember { mutableIntStateOf(refreshTick) }
@@ -148,11 +149,11 @@ fun PhotoTimeline(
     LaunchedEffect(refreshTick) {
         if (refreshTick != handledRefreshTick) {
             handledRefreshTick = refreshTick
-            viewModel.refresh()
+            resolvedViewModel.refresh()
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
-        if (!isViewerOpen && !currentSuppressAutoRefresh) viewModel.refreshIfStale()
+        if (!isViewerOpen && !currentSuppressAutoRefresh) resolvedViewModel.refreshIfStale()
     }
 
     Box(
@@ -168,7 +169,7 @@ fun PhotoTimeline(
                 ErrorMessage(
                     message = current.message.asString(),
                     actionLabel = stringResource(if (reauth) R.string.auth_sign_in_again else R.string.retry),
-                    onAction = if (reauth) onSignInAgain else viewModel::retry,
+                    onAction = if (reauth) onSignInAgain else resolvedViewModel::retry,
                     requestFocus = shouldRequestFocus
                 )
             }
@@ -186,7 +187,7 @@ fun PhotoTimeline(
                     TimelineContent(
                         layout = current.layout,
                         apiBaseUrl = current.apiBaseUrl,
-                        viewModel = viewModel,
+                        viewModel = resolvedViewModel,
                         requestInitialFocus = shouldRequestFocus,
                         onSignInAgain = onSignInAgain,
                         onViewerOpenChange = { isViewerOpen = it },

@@ -12,24 +12,32 @@ hardware.
 > Immich project. Outside of signing in and out, it only reads from your server: it never uploads,
 > edits or deletes anything.
 
-![The photo timeline on the Home tab](docs/screenshots/timeline.jpg)
+![The photo timeline and Memories strip on the Home tab](docs/screenshots/timeline.jpg)
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/scrubber.jpg" alt="The timeline scrubber showing October 2025"><br><sub>Jump through months and years with the scrubber</sub></td>
-    <td width="50%"><img src="docs/screenshots/photo.jpg" alt="A photo in the full-screen viewer"><br><sub>Full-screen viewer with the date and place</sub></td>
+    <td width="50%"><img src="docs/screenshots/scrubber.jpg" alt="The timeline scrubber showing September 2025"><br><sub>Jump through months and years with the scrubber</sub></td>
+    <td width="50%"><img src="docs/screenshots/photo.jpg" alt="A photo in the full-screen viewer with Slideshow, Stack, and Details actions"><br><sub>Full-screen viewer with date, place, Slideshow, Stack, and Details</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/video.jpg" alt="A video playing with its controls"><br><sub>Video playback</sub></td>
-    <td><img src="docs/screenshots/albums.jpg" alt="The Albums tab"><br><sub>Albums, grouped by year</sub></td>
+    <td><img src="docs/screenshots/details.jpg" alt="The translucent EXIF and camera details drawer in the photo viewer"><br><sub>EXIF, camera, location, and 4K display details drawer</sub></td>
+    <td><img src="docs/screenshots/video.jpg" alt="A video playing with its seek bar and controls"><br><sub>Video playback with seeking and viewer controls</sub></td>
   </tr>
   <tr>
+    <td><img src="docs/screenshots/albums.jpg" alt="The Albums tab grouped by year"><br><sub>Albums, grouped by year (including shared albums)</sub></td>
     <td><img src="docs/screenshots/people.jpg" alt="The People tab"><br><sub>People</sub></td>
-    <td><img src="docs/screenshots/login.jpg" alt="The sign-in screen"><br><sub>Sign in with your Immich account</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/search.jpg" alt="The Search and Places tab showing cities"><br><sub>Smart Search and Places grouped by city</sub></td>
+    <td><img src="docs/screenshots/settings.jpg" alt="Settings screen showing Viewer and Slideshow options"><br><sub>Settings for Appearance, Viewer &amp; Slideshow, Screensaver, and Profile</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/login.jpg" alt="The sign-in screen with LAN discovery, phone pairing, password, API key, and custom headers"><br><sub>Sign in with Email &amp; Password, API key, LAN discovery, or custom headers</sub></td>
+    <td><img src="docs/screenshots/pairing.jpg" alt="Local Wi-Fi QR phone sign-in dialog"><br><sub>Scan a local QR code to sign in from your phone</sub></td>
   </tr>
 </table>
 
-<sub>Screenshots are of the app running against the <a href="tools/mock-immich-server">mock server</a>, showing
+<sub>Screenshots are rendered from the app against the <a href="tools/mock-immich-server">mock server</a>, showing
 CC0 photos from <a href="https://stocksnap.io">StockSnap</a>.</sub>
 
 ## Features
@@ -215,6 +223,13 @@ Then log in with `http://10.0.2.2:2283` from the Android TV emulator (or
 `password`, or API key `demo-api-key`. See its [README](tools/mock-immich-server/README.md) for
 options such as `--require-header`, `--photos <folder>`, slow responses, and legacy Immich modes.
 
+To regenerate the README screenshots headlessly against the mock server (using Robolectric Native
+Graphics and the StockSnap demo photos, no emulator required):
+
+```sh
+./tools/update-screenshots.sh
+```
+
 ### Making a release
 
 Release builds are signed with a key kept outside the repository.
@@ -278,7 +293,8 @@ app/src/main/java/com/jagapathi/immichtv/
 baselineprofile/  Macrobenchmark Baseline & Startup Profile generator and startup benchmarks
 tools/
 ├── mock-immich-server/   Fake Immich server for development and screenshots
-└── app-art/              Generates the launcher icon and TV banner from Immich's logo
+├── app-art/              Generates the launcher icon and TV banner from Immich's logo
+└── update-screenshots.sh Regenerates docs/screenshots/ headlessly via Robolectric & mock server
 ```
 
 ### Built with
