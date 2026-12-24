@@ -1,0 +1,196 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v3.0). Defaults to v<versionName> from app/build.gradle.kts.'
+        required: false
+        type: string
+      publish:
+        description: 'Publish immediately (uncheck to leave as a Draft release)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate signing secrets and resolve version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          HAS_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' }}
+          HAS_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD != '' }}
+          HAS_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_KEYSTORE" != "true" ] || [ "$HAS_PASSWORD" != "true" ] || [ "$HAS_ALIAS" != "true" ]; then
+            echo "::error::Missing required GitHub Actions secrets. Configure SIGNING_KEYSTORE_BASE64, SIGNING_KEYSTORE_PASSWORD, and SIGNING_KEY_ALIAS under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          VERSION_NAME=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*$/\1/p' app/build.gradle.kts | head -n 1)
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::Could not extract versionName from app/build.gradle.kts"
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+            SHOULD_PUBLISH="true"
+          else
+            TAG="${INPUT_TAG:-v${VERSION_NAME}}"
+            SHOULD_PUBLISH="$INPUT_PUBLISH"
+          fi
+
+          EXPECTED_TAG="v${VERSION_NAME}"
+          if [ "$TAG" != "$EXPECTED_TAG" ]; then
+            echo "::error::Tag '$TAG' does not match versionName '$VERSION_NAME' in app/build.gradle.kts (expected '$EXPECTED_TAG')."
+            exit 1
+          fi
+
+          echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "apk_name=ImmichTV-${VERSION_NAME}.apk" >> "$GITHUB_OUTPUT"
+          echo "publish=$SHOULD_PUBLISH" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Accept Android SDK licenses
+        run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Decode release keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+
+      - name: Test, lint, and build signed release APK
+        env:
+          IMMICHTV_RELEASE_STORE_FILE: ${{ runner.temp }}/release.keystore
+          IMMICHTV_RELEASE_STORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          IMMICHTV_RELEASE_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          IMMICHTV_RELEASE_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew testDebugUnitTest lintDebug assembleRelease
+
+      - name: Verify APK signature and compute checksums
+        id: verify
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          SIGNED_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$SIGNED_APK" ]; then
+            echo "::error::Expected signed APK at $SIGNED_APK (unsigned builds are not allowed for releases)."
+            exit 1
+          fi
+
+          cp "$SIGNED_APK" "$APK_NAME"
+
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under ${ANDROID_HOME}/build-tools"
+            exit 1
+          fi
+
+          CERT_OUTPUT=$("$APKSIGNER" verify --print-certs "$APK_NAME")
+          echo "$CERT_OUTPUT"
+
+          APK_SHA256=$(sha256sum "$APK_NAME" | awk '{print $1}')
+          CERT_HEX=$(printf '%s\n' "$CERT_OUTPUT" | sed -nE 's/.*certificate SHA-256 digest: ([0-9a-fA-F]{64}).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')
+          if [ -z "$CERT_HEX" ]; then
+            echo "::error::Could not extract signing certificate SHA-256 from apksigner output"
+            exit 1
+          fi
+          CERT_SHA256=$(printf '%s' "$CERT_HEX" | sed 's/../&:/g; s/:$//')
+
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+          echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
+          echo "APK SHA-256: $APK_SHA256"
+          echo "Signing certificate SHA-256: $CERT_SHA256"
+
+      - name: Upload APK and update or create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          APK_SHA256: ${{ steps.verify.outputs.apk_sha256 }}
+          CERT_SHA256: ${{ steps.verify.outputs.cert_sha256 }}
+          SHOULD_PUBLISH: ${{ steps.meta.outputs.publish }}
+          TARGET_COMMITISH: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          # Check for an existing release (including drafts) matching TAG.
+          EXISTING_JSON=$(gh api "repos/${REPO}/releases?per_page=50" | jq -c --arg tag "$TAG" 'map(select(.tag_name == $tag)) | .[0] // empty')
+
+          if [ -n "$EXISTING_JSON" ]; then
+            RELEASE_ID=$(printf '%s' "$EXISTING_JSON" | jq -r '.id')
+            IS_DRAFT=$(printf '%s' "$EXISTING_JSON" | jq -r '.draft')
+            EXISTING_BODY=$(printf '%s' "$EXISTING_JSON" | jq -r '.body // ""')
+            UPLOAD_URL="https://uploads.github.com/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${APK_NAME}"
+
+            # Remove any previous asset with the same name so re-runs overwrite cleanly.
+            OLD_ASSET_ID=$(printf '%s' "$EXISTING_JSON" | jq -r --arg name "$APK_NAME" '.assets[] | select(.name == $name) | .id' | head -n 1)
+            if [ -n "$OLD_ASSET_ID" ]; then
+              gh api -X DELETE "repos/${REPO}/releases/assets/${OLD_ASSET_ID}"
+            fi
+
+            curl -fsSL \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Content-Type: application/vnd.android.package-archive" \
+              --data-binary "@${APK_NAME}" \
+              "$UPLOAD_URL" > /dev/null
+
+            UPDATED_BODY=$(python3 -c 'import os, sys; body = sys.stdin.read().replace("<REPLACE_WITH_APK_SHA256>", os.environ["APK_SHA256"]).replace("<REPLACE_WITH_CERT_SHA256>", os.environ["CERT_SHA256"]); sys.stdout.write(body)' <<< "$EXISTING_BODY")
+
+            NEXT_DRAFT="$IS_DRAFT"
+            if [ "$SHOULD_PUBLISH" = "true" ]; then
+              NEXT_DRAFT="false"
+            fi
+
+            jq -n \
+              --arg body "$UPDATED_BODY" \
+              --arg target "$TARGET_COMMITISH" \
+              --argjson draft "$NEXT_DRAFT" \
+              '{body: $body, target_commitish: $target, draft: $draft}' \
+              | gh api -X PATCH "repos/${REPO}/releases/${RELEASE_ID}" --input - > /dev/null
+          else
+            VERIFY_NOTES=$(printf '\n## Verify the download\n\n- SHA-256 of the APK: `%s`\n- Signing certificate (SHA-256): `%s`\n' "$APK_SHA256" "$CERT_SHA256")
+            FLAGS=(--title "ImmichTV ${VERSION}" --target "$TARGET_COMMITISH" --generate-notes --notes "$VERIFY_NOTES")
+            if [ "$SHOULD_PUBLISH" != "true" ]; then
+              FLAGS+=(--draft)
+            fi
+            gh release create "$TAG" "$APK_NAME" "${FLAGS[@]}"
+          fi
+
+      - name: Clean up decoded keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
