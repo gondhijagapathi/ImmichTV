@@ -543,4 +543,158 @@ class AuthViewModelTest {
         )
         assertTrue(resetPinVm.customHeaders.value.isEmpty())
     }
+
+    @Test
+    fun `drops preloaded reauth custom headers when switching to a different server origin`() = runBlocking {
+        val headerProfile = UserProfile(
+            id = UserProfile.idFor("https://photos.example.com", "user-1"),
+            name = "User",
+            profilePictureUrl = null,
+            credentials = com.jagapathi.immichtv.model.ImmichCredentials(
+                serverUrl = "https://photos.example.com",
+                accessToken = "tok",
+                customHeaders = listOf(com.jagapathi.immichtv.model.CustomHeader("CF-Access-Client-Secret", "top-secret"))
+            ),
+            email = "user@example.com",
+            userId = "user-1"
+        )
+        var capturedSecretHeader: String? = null
+        immich = FakeImmich(
+            handler = { request ->
+                capturedSecretHeader = request.headers["CF-Access-Client-Secret"]
+                when (request.url.encodedPath) {
+                    "/api/users/me" -> respondJson("""{"id":"user-2","email":"u2@example.com","name":"User 2"}""")
+                    else -> error("Unexpected ${request.url}")
+                }
+            },
+            initialProfiles = listOf(headerProfile),
+            initialActiveProfileId = headerProfile.id
+        )
+        var submitCallback: ((com.jagapathi.immichtv.network.PairingSubmission) -> Unit)? = null
+        val pairingFactory = object : com.jagapathi.immichtv.network.PairingServerFactory {
+            override fun start(
+                prefillServerUrl: String,
+                defaultAuthMethod: com.jagapathi.immichtv.model.AuthMethod,
+                onSubmitted: (com.jagapathi.immichtv.network.PairingSubmission) -> Unit,
+                onLockedOut: () -> Unit
+            ): com.jagapathi.immichtv.network.PairingSession {
+                submitCallback = onSubmitted
+                return object : com.jagapathi.immichtv.network.PairingSession {
+                    override val info = com.jagapathi.immichtv.network.PairingSessionInfo(
+                        qrUrl = "http://192.168.1.15:9999/pair/tok",
+                        manualUrl = "http://192.168.1.15:9999",
+                        shortCode = "123456",
+                        expiresAtElapsedMillis = (System.nanoTime() / 1_000_000L) + 60_000L
+                    )
+                    override fun close() = Unit
+                }
+            }
+        }
+        val vm = AuthViewModel(
+            route = Auth(
+                prefillServerUrl = headerProfile.credentials.serverUrl,
+                prefillEmail = headerProfile.email,
+                reauthProfileId = headerProfile.id,
+                isReauthenticating = true
+            ),
+            sessionManager = immich.sessionManager(tempFolder.newFolder()),
+            pairingServerFactory = pairingFactory
+        )
+        assertEquals(1, vm.customHeaders.value.size)
+
+        // Switching URL to a different origin hides preloaded headers; returning to the original origin restores them.
+        vm.onServerUrlChange("http://192.168.1.50:2283")
+        assertTrue(vm.customHeaders.value.isEmpty())
+        vm.onServerUrlChange("https://photos.example.com")
+        assertEquals(1, vm.customHeaders.value.size)
+
+        // Selecting a discovered LAN server on another origin clears preloaded headers.
+        vm.selectDiscoveredServer(com.jagapathi.immichtv.network.DiscoveredServer("NAS", "http://192.168.1.50:2283"))
+        assertTrue(vm.customHeaders.value.isEmpty())
+
+        // Reset URL back to original origin, then pair to a DIFFERENT origin with empty customHeaders -> must NOT leak.
+        vm.onServerUrlChange("https://photos.example.com")
+        assertEquals(1, vm.customHeaders.value.size)
+        vm.startPhonePairing()
+        vm.pairingState.await { it is PairingUiState.Active }
+        submitCallback!!.invoke(
+            com.jagapathi.immichtv.network.PairingSubmission(
+                serverUrl = "http://192.168.1.50:2283",
+                authMethod = com.jagapathi.immichtv.model.AuthMethod.ApiKey,
+                apiKey = "lan-key",
+                customHeaders = emptyList()
+            )
+        )
+        vm.loginSuccessProfileId.await { it != null }
+        assertEquals(null, capturedSecretHeader)
+        assertTrue(vm.customHeaders.value.isEmpty())
+    }
+
+    @Test
+    fun `restarting discovery does not let cancelled scan clobber active state and retry pairing uses Starting state`() = runBlocking {
+        val firstScanGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val secondScanGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var scanCalls = 0
+        val discovery = object : com.jagapathi.immichtv.network.ServerDiscovery {
+            override fun discover() = kotlinx.coroutines.flow.flow {
+                val id = ++scanCalls
+                if (id == 1) {
+                    firstScanGate.await()
+                } else {
+                    secondScanGate.await()
+                    emit(com.jagapathi.immichtv.network.DiscoveredServer("LAN", "http://192.168.1.20:2283"))
+                }
+            }
+        }
+        val pairingGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var pairingStarts = 0
+        val pairingFactory = object : com.jagapathi.immichtv.network.PairingServerFactory {
+            override fun start(
+                prefillServerUrl: String,
+                defaultAuthMethod: com.jagapathi.immichtv.model.AuthMethod,
+                onSubmitted: (com.jagapathi.immichtv.network.PairingSubmission) -> Unit,
+                onLockedOut: () -> Unit
+            ): com.jagapathi.immichtv.network.PairingSession {
+                pairingStarts++
+                if (pairingStarts == 1) throw com.jagapathi.immichtv.network.NoLocalNetworkException()
+                runBlocking { pairingGate.await() }
+                return object : com.jagapathi.immichtv.network.PairingSession {
+                    override val info = com.jagapathi.immichtv.network.PairingSessionInfo(
+                        qrUrl = "http://192.168.1.15:9999/pair/tok",
+                        manualUrl = "http://192.168.1.15:9999",
+                        shortCode = "123456",
+                        expiresAtElapsedMillis = (System.nanoTime() / 1_000_000L) + 60_000L
+                    )
+                    override fun close() = Unit
+                }
+            }
+        }
+        immich = FakeImmich(handler = { error("Unexpected") })
+        val vm = AuthViewModel(
+            route = Auth(),
+            sessionManager = immich.sessionManager(tempFolder.newFolder()),
+            serverDiscovery = discovery,
+            pairingServerFactory = pairingFactory
+        )
+
+        vm.startDiscovery()
+        assertTrue(vm.isDiscovering.value)
+        // Restart immediately: cancelled run 1 must not set isDiscovering=false or discoveryCompleted=true.
+        vm.startDiscovery()
+        assertTrue(vm.isDiscovering.value)
+        assertFalse(vm.discoveryCompleted.value)
+        secondScanGate.complete(Unit)
+        assertEquals(1, vm.discoveredServers.await { it.isNotEmpty() }.size)
+        assertTrue(vm.discoveryCompleted.await { it })
+        assertFalse(vm.isDiscovering.value)
+
+        // Pairing error followed by retry transitions directly to Starting (never Idle), keeping dialog open.
+        vm.startPhonePairing()
+        assertTrue(vm.pairingState.await { it is PairingUiState.Error } is PairingUiState.Error)
+        vm.startPhonePairing()
+        assertEquals(PairingUiState.Starting, vm.pairingState.value)
+        pairingGate.complete(Unit)
+        assertTrue(vm.pairingState.await { it is PairingUiState.Active } is PairingUiState.Active)
+        vm.stopPhonePairing()
+    }
 }

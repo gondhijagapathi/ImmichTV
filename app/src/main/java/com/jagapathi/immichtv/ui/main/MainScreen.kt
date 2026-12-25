@@ -78,6 +78,13 @@ fun MainScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         viewModel.refreshActiveProfileIfStale()
     }
+    // Promote openedItemId on ON_RESUME as well as initial composition so fast Back (<120ms route
+    // exit fade, before Main leaves composition) still refocuses the opened album, person, or place.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (openedItemId != null) {
+            itemToRefocus = openedItemId
+        }
+    }
 
     LaunchedEffect(logoutEvent) {
         val current = logoutEvent ?: return@LaunchedEffect
@@ -114,10 +121,24 @@ fun MainScreen(
                         viewModel.refreshActiveProfile()
                     },
                     isRefreshing = refreshingTabs[selectedTab] == true,
-                    onSettingsClick = onNavigateToSettings,
-                    onSwitchProfileClick = onSwitchProfile,
-                    onAddProfileClick = { onAddProfile(activeProfile?.credentials?.serverUrl) },
+                    onSettingsClick = {
+                        openedItemId = null
+                        itemToRefocus = null
+                        onNavigateToSettings()
+                    },
+                    onSwitchProfileClick = {
+                        openedItemId = null
+                        itemToRefocus = null
+                        onSwitchProfile()
+                    },
+                    onAddProfileClick = {
+                        openedItemId = null
+                        itemToRefocus = null
+                        onAddProfile(activeProfile?.credentials?.serverUrl)
+                    },
                     onSignOutClick = {
+                        openedItemId = null
+                        itemToRefocus = null
                         logoutProfileName = activeProfile?.name
                         showLogoutDialog = true
                     },

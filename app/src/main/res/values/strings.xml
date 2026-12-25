@@ -246,6 +246,7 @@
     <string name="discovery_empty">No Immich servers found automatically. You can enter the address manually or sign in from your phone.</string>
     <string name="discovery_rescan">Scan again</string>
     <string name="pairing_title">Sign in from your phone</string>
+    <string name="pairing_starting">Starting phone sign-in…</string>
     <string name="pairing_subtitle">Scan this QR code with your phone on the same Wi-Fi network to enter your server URL, password or API key, and custom headers.</string>
     <string name="pairing_manual_hint">Or open %1$s and enter code %2$s</string>
     <string name="pairing_security_notice">Local Wi-Fi only — use on a trusted home network.</string>

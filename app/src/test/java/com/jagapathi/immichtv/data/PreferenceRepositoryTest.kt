@@ -9,7 +9,6 @@ import com.jagapathi.immichtv.model.UserProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -63,6 +62,16 @@ class PreferenceRepositoryTest {
         return open(key)
     }
 
+    /** Stops the active DataStore before overwriting [settingsFile] so background reads can't race with writes. */
+    private suspend fun replaceSettingsFileAndRestart(
+        bytes: ByteArray,
+        key: SecretKey = this.key
+    ): PreferenceRepository {
+        scope.coroutineContext.job.cancelAndJoin()
+        settingsFile.writeBytes(bytes)
+        return open(key)
+    }
+
     private suspend fun <T> StateFlow<T>.await(predicate: (T) -> Boolean): T =
         withTimeout(5_000) { first(predicate) }
 
@@ -72,8 +81,8 @@ class PreferenceRepositoryTest {
     }
 
     @After
-    fun tearDown() {
-        scope.cancel()
+    fun tearDown() = runBlocking {
+        scope.coroutineContext.job.cancelAndJoin()
     }
 
     @Test
@@ -193,9 +202,7 @@ class PreferenceRepositoryTest {
             """"credentials":{"serverUrl":"http://immich.local","apiKey":"old-key"}}],""" +
             """"activeProfileId":"u1","theme":"Dark"}"""
         val cipher = AesGcmCipher(keyProvider = { key })
-        settingsFile.writeBytes(cipher.encrypt(legacyJson.encodeToByteArray()))
-
-        val restarted = restart()
+        val restarted = replaceSettingsFileAndRestart(cipher.encrypt(legacyJson.encodeToByteArray()))
         assertEquals(AppSettings(), restarted.settings.await { it != null })
         assertNull(restarted.activeProfile.value)
     }
@@ -267,9 +274,9 @@ class PreferenceRepositoryTest {
         val priorJson = """{"profiles":[{"id":"u1","name":"User","profilePictureUrl":null,""" +
             """"credentials":{"serverUrl":"http://immich.local","accessToken":"tok-1"}}],""" +
             """"activeProfileId":"u1","theme":"Dark"}"""
-        settingsFile.writeBytes(AesGcmCipher(keyProvider = { key }).encrypt(priorJson.encodeToByteArray()))
-
-        val restarted = restart()
+        val restarted = replaceSettingsFileAndRestart(
+            AesGcmCipher(keyProvider = { key }).encrypt(priorJson.encodeToByteArray())
+        )
         val profile = restarted.activeProfile.await { it != null }!!
         assertEquals("u1", profile.id)
         assertEquals("u1", profile.immichUserId)
@@ -429,9 +436,7 @@ class PreferenceRepositoryTest {
     fun `pre-PR encrypted AppSettings JSON upgrades with safe viewer, slideshow, and screensaver defaults`() = runBlocking {
         val cipher = AesGcmCipher(keyProvider = { key })
         val legacyJson = """{"profiles":[],"activeProfileId":null,"theme":"Dark"}"""
-        settingsFile.writeBytes(cipher.encrypt(legacyJson.encodeToByteArray()))
-
-        val upgraded = restart()
+        val upgraded = replaceSettingsFileAndRestart(cipher.encrypt(legacyJson.encodeToByteArray()))
         upgraded.isLoaded.await { it }
         assertEquals(AppTheme.Dark, upgraded.theme.value)
         assertEquals(PhotoQuality.Preview, upgraded.viewerPreferences.value.photoQuality)

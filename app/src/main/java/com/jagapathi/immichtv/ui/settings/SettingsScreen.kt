@@ -206,7 +206,10 @@ fun SettingsScreen(
             pendingPinRefocus = false
         } else if (pendingPinRefocus && pinDialog == null) {
             pendingPinRefocus = false
-            primaryPinActionFocus.tryRequestFocus()
+            if (!primaryPinActionFocus.tryRequestFocus()) {
+                withFrameNanos { }
+                primaryPinActionFocus.tryRequestFocus()
+            }
         }
     }
 

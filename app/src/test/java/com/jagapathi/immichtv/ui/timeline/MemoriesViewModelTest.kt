@@ -244,4 +244,36 @@ class MemoriesViewModelTest {
         viewModel.activeRefreshJob?.join()
         assertEquals("m-profile2", viewModel.state.value.memories.single().id)
     }
+
+    @Test
+    fun `refreshIfStale still triggers after a manual refresh supersedes initial load and fails`() = runBlocking {
+        val initStarted = CompletableDeferred<Unit>()
+        val releaseInit = CompletableDeferred<Unit>()
+        var calls = 0
+        val viewModel = viewModel {
+            calls++
+            when (calls) {
+                1 -> {
+                    initStarted.complete(Unit)
+                    releaseInit.await()
+                    respondJson("[]")
+                }
+                2 -> respondJson("{}", HttpStatusCode.InternalServerError)
+                else -> respondJson("[${memoryJson("m-recovered", 2023, "a-rec")}]")
+            }
+        }
+        initStarted.await()
+
+        // Manual refresh supersedes initial load and fails with 500 (IgnoredError).
+        viewModel.refresh()
+        viewModel.activeRefreshJob?.join()
+        releaseInit.complete(Unit)
+        assertTrue(viewModel.state.value.memories.isEmpty())
+
+        // After staleness window elapses, refreshIfStale must still fire and recover.
+        nowMillis += MonotonicClock.STALE_REFRESH_MILLIS
+        viewModel.refreshIfStale()
+        viewModel.activeRefreshJob?.join()
+        assertEquals(listOf("m-recovered"), viewModel.state.value.memories.map { it.id })
+    }
 }

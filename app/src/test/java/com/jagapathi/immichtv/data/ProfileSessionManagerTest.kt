@@ -134,11 +134,22 @@ class ProfileSessionManagerTest {
         assertTrue(manager.switchToProfile("a"))
         assertEquals(0, immich.cacheClearCount)
 
-        assertTrue(manager.switchToProfile("b"))
+        var activeDuringCacheClear: String? = null
+        val orderedManager = ProfileSessionManager(
+            repository = immich.repository,
+            apiService = immich.apiService,
+            avatarStore = ProfileAvatarStore(tempFolder.newFolder()),
+            clearMediaCaches = {
+                activeDuringCacheClear = immich.repository.activeProfile.value?.id
+                immich.cacheClearCount++
+            }
+        )
+        assertTrue(orderedManager.switchToProfile("b"))
+        assertEquals("a", activeDuringCacheClear)
         assertEquals(1, immich.cacheClearCount)
-        assertEquals("b", manager.activeProfile.value?.id)
+        assertEquals("b", orderedManager.activeProfile.value?.id)
 
-        assertFalse(manager.switchToProfile("missing"))
+        assertFalse(orderedManager.switchToProfile("missing"))
         assertEquals(1, immich.cacheClearCount)
     }
 

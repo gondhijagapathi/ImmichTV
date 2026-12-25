@@ -42,6 +42,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,6 +99,7 @@ import com.jagapathi.immichtv.ui.components.TvTextField
 import com.jagapathi.immichtv.ui.components.asString
 import com.jagapathi.immichtv.ui.components.columnFocus
 import com.jagapathi.immichtv.ui.components.itemCount
+import com.jagapathi.immichtv.ui.components.requestFocusWithRetry
 import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import com.jagapathi.immichtv.ui.timeline.AssetResultGrid
 import com.jagapathi.immichtv.ui.timeline.rememberThumbHashPlaceholder
@@ -133,33 +135,54 @@ fun SearchScreen(
     // steals focus while the user is typing in the search box.
     var contentHasFocus by remember { mutableStateOf(false) }
     var lastPlacesKey by remember { mutableStateOf<Any?>(null) }
-    var refocusPlacesError by remember { mutableStateOf(false) }
+    var pendingPlacesRefocus by remember { mutableStateOf(false) }
+    var refocusPlacesContent by remember { mutableStateOf(false) }
     val placesKey: Any = when (val current = placesState) {
         is PlacesUiState.Ready -> "ready"
         is PlacesUiState.Error -> "error:${current.isSessionExpired}"
         PlacesUiState.Loading -> "loading"
     }
     if (placesKey != lastPlacesKey) {
-        refocusPlacesError = lastPlacesKey != null && contentHasFocus && submittedQuery == null
+        val hadFocusInPlaces = contentHasFocus && submittedQuery == null
+        if (placesState is PlacesUiState.Loading) {
+            pendingPlacesRefocus = pendingPlacesRefocus || hadFocusInPlaces
+            refocusPlacesContent = false
+        } else {
+            refocusPlacesContent = lastPlacesKey != null &&
+                submittedQuery == null &&
+                (hadFocusInPlaces || pendingPlacesRefocus)
+            pendingPlacesRefocus = false
+        }
         lastPlacesKey = placesKey
     }
 
     var lastSearchKey by remember { mutableStateOf<Any?>(null) }
+    var pendingSearchRefocus by remember { mutableStateOf(false) }
     var refocusSearchContent by remember { mutableStateOf(false) }
     val searchKey: Any = when (val current = searchState) {
         SearchResultsUiState.Idle -> "idle"
-        is SearchResultsUiState.Loading -> "loading:${current.query}"
-        is SearchResultsUiState.Error -> "error:${current.query}:${current.isSessionExpired}"
-        is SearchResultsUiState.Ready -> "ready:${current.query}:${current.assets.isEmpty()}"
+        is SearchResultsUiState.Loading -> "loading:${current.searchId}:${current.query}"
+        is SearchResultsUiState.Error -> "error:${current.searchId}:${current.query}:${current.isSessionExpired}"
+        is SearchResultsUiState.Ready -> "ready:${current.searchId}:${current.query}:${current.assets.isEmpty()}"
     }
     if (searchKey != lastSearchKey) {
         // Carry focus intention across Error -> Loading -> Ready/Error so clicking Retry never
-        // drops TV focus onto the top navigation bar.
+        // drops TV focus, then reset pendingSearchRefocus so later searches from SearchBarRow
+        // or TopBar Refresh never steal focus.
         val hadFocusInResults = contentHasFocus && submittedQuery != null
-        refocusSearchContent = when {
-            searchState is SearchResultsUiState.Idle -> false
-            searchState is SearchResultsUiState.Loading -> hadFocusInResults || refocusSearchContent
-            else -> lastSearchKey != null && (hadFocusInResults || refocusSearchContent)
+        when (searchState) {
+            SearchResultsUiState.Idle -> {
+                pendingSearchRefocus = false
+                refocusSearchContent = false
+            }
+            is SearchResultsUiState.Loading -> {
+                pendingSearchRefocus = pendingSearchRefocus || hadFocusInResults
+                refocusSearchContent = false
+            }
+            is SearchResultsUiState.Error, is SearchResultsUiState.Ready -> {
+                refocusSearchContent = lastSearchKey != null && (hadFocusInResults || pendingSearchRefocus)
+                pendingSearchRefocus = false
+            }
         }
         lastSearchKey = searchKey
     }
@@ -252,7 +275,7 @@ fun SearchScreen(
                             message = current.message.asString(),
                             actionLabel = stringResource(if (reauth) R.string.auth_sign_in_again else R.string.retry),
                             onAction = if (reauth) onSignInAgain else viewModel::retryPlaces,
-                            requestFocus = refocusPlacesError
+                            requestFocus = refocusPlacesContent
                         )
                     }
                     is PlacesUiState.Ready -> if (current.places.isEmpty()) {
@@ -263,10 +286,18 @@ fun SearchScreen(
                             modifier = Modifier.padding(horizontal = SearchDefaults.HorizontalPadding)
                         )
                     } else {
+                        val initialPlaceId = if (focusPlaceId == null && refocusPlacesContent) {
+                            current.places.firstOrNull()?.id
+                        } else {
+                            null
+                        }
                         PlacesSection(
                             places = current.places,
-                            focusPlaceId = focusPlaceId,
-                            onPlaceFocused = onPlaceFocused,
+                            focusPlaceId = focusPlaceId ?: initialPlaceId,
+                            onPlaceFocused = {
+                                if (focusPlaceId != null) onPlaceFocused()
+                                refocusPlacesContent = false
+                            },
                             onPlaceClick = onPlaceClick
                         )
                     }
@@ -390,7 +421,7 @@ private fun SearchResultsContent(
         }
         is SearchResultsUiState.Ready -> if (state.assets.isEmpty()) {
             if (requestFocus) {
-                LaunchedEffect(state.query) { onFocusEmptyFallback() }
+                LaunchedEffect(state.searchId, state.query) { onFocusEmptyFallback() }
             }
             Text(
                 text = stringResource(R.string.search_empty, state.query),
@@ -422,29 +453,31 @@ private fun SearchResultsContent(
                 }
                 val viewerPreferences by viewModel.viewerPreferences.collectAsStateWithLifecycle()
                 val slideshowPreferences by viewModel.slideshowPreferences.collectAsStateWithLifecycle()
-                AssetResultGrid(
-                    assets = state.assets,
-                    apiBaseUrl = state.apiBaseUrl,
-                    thumbnailUrl = viewModel::thumbnailUrl,
-                    previewUrl = viewModel::previewUrl,
-                    videoUrl = viewModel::videoUrl,
-                    createPlayer = viewModel::createVideoPlayer,
-                    hasMore = state.hasMore,
-                    isLoadingMore = state.isLoadingMore,
-                    loadMoreError = state.loadMoreError,
-                    loadMoreSessionExpired = state.loadMoreSessionExpired,
-                    onLoadMore = viewModel::loadMoreResults,
-                    onSignInAgain = onSignInAgain,
-                    requestInitialFocus = requestFocus,
-                    onViewerOpenChange = onViewerOpenChange,
-                    fullsizeUrl = viewModel::fullsizeUrl,
-                    viewerPreferences = viewerPreferences,
-                    slideshowPreferences = slideshowPreferences,
-                    onUpdateSlideshowPreferences = viewModel::updateSlideshowPreferences,
-                    loadAssetInfo = viewModel::loadAssetInfo,
-                    loadStack = viewModel::loadStack,
-                    modifier = Modifier.weight(1f)
-                )
+                key(state.searchId) {
+                    AssetResultGrid(
+                        assets = state.assets,
+                        apiBaseUrl = state.apiBaseUrl,
+                        thumbnailUrl = viewModel::thumbnailUrl,
+                        previewUrl = viewModel::previewUrl,
+                        videoUrl = viewModel::videoUrl,
+                        createPlayer = viewModel::createVideoPlayer,
+                        hasMore = state.hasMore,
+                        isLoadingMore = state.isLoadingMore,
+                        loadMoreError = state.loadMoreError,
+                        loadMoreSessionExpired = state.loadMoreSessionExpired,
+                        onLoadMore = viewModel::loadMoreResults,
+                        onSignInAgain = onSignInAgain,
+                        requestInitialFocus = requestFocus,
+                        onViewerOpenChange = onViewerOpenChange,
+                        fullsizeUrl = viewModel::fullsizeUrl,
+                        viewerPreferences = viewerPreferences,
+                        slideshowPreferences = slideshowPreferences,
+                        onUpdateSlideshowPreferences = viewModel::updateSlideshowPreferences,
+                        loadAssetInfo = viewModel::loadAssetInfo,
+                        loadStack = viewModel::loadStack,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -563,10 +596,10 @@ private fun PlaceCard(
     val isFocused by interactionSource.collectIsFocusedAsState()
 
     if (focusRequester != null) {
+        val currentOnFocusRequested by rememberUpdatedState(onFocusRequested)
         LaunchedEffect(focusRequester, place.id) {
-            if (focusRequester.tryRequestFocus()) {
-                onFocusRequested()
-            }
+            focusRequester.requestFocusWithRetry()
+            currentOnFocusRequested()
         }
     }
 

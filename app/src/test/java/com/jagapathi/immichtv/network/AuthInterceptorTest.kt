@@ -333,6 +333,65 @@ class AuthInterceptorTest {
         assertNull(sent.header("X-Proxy-B"))
     }
 
+    @Test
+    fun `updates rotated auth token and swaps auth scheme on same-origin redirect`() {
+        var activeCreds: ImmichCredentials? = ImmichCredentials(
+            serverUrl = "https://photos.example.com",
+            accessToken = "old-bearer",
+            authMethod = com.jagapathi.immichtv.model.AuthMethod.SessionToken
+        )
+        val rotatingConfig = object : ImmichApiConfig {
+            override val baseUrl: String? get() = activeCreds?.serverUrl
+            override val accessToken: String? get() = activeCreds?.accessToken
+            override val credentials: ImmichCredentials? get() = activeCreds
+        }
+        val interceptor = AuthInterceptor(rotatingConfig)
+        var sent: Request? = null
+        val client = OkHttpClient.Builder()
+            .addInterceptor(interceptor)
+            .addInterceptor { chain ->
+                sent = chain.request()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("".toResponseBody())
+                    .build()
+            }
+            .build()
+
+        // Simulate same-origin redirect after rotating SessionToken -> ApiKey.
+        activeCreds = ImmichCredentials(
+            serverUrl = "https://photos.example.com",
+            accessToken = "new-api-key",
+            authMethod = com.jagapathi.immichtv.model.AuthMethod.ApiKey
+        )
+        client.newCall(
+            Request.Builder()
+                .url("https://photos.example.com/api/assets/1/redirected")
+                .header(AuthInterceptor.AUTHORIZATION_HEADER, "Bearer old-bearer")
+                .build()
+        ).execute().close()
+        assertNull(sent!!.header(AuthInterceptor.AUTHORIZATION_HEADER))
+        assertEquals("new-api-key", sent.header(AuthInterceptor.API_KEY_HEADER))
+
+        // Simulate same-origin redirect after switching ApiKey -> new SessionToken.
+        activeCreds = ImmichCredentials(
+            serverUrl = "https://photos.example.com",
+            accessToken = "fresh-bearer",
+            authMethod = com.jagapathi.immichtv.model.AuthMethod.SessionToken
+        )
+        client.newCall(
+            Request.Builder()
+                .url("https://photos.example.com/api/assets/1/redirected-2")
+                .header(AuthInterceptor.API_KEY_HEADER, "new-api-key")
+                .build()
+        ).execute().close()
+        assertNull(sent.header(AuthInterceptor.API_KEY_HEADER))
+        assertEquals("Bearer fresh-bearer", sent.header(AuthInterceptor.AUTHORIZATION_HEADER))
+    }
+
     private fun readHeader(stream: InputStream, name: String): String? =
         readAllHeaders(stream)[name.lowercase()]
 

@@ -43,6 +43,7 @@ sealed interface PlaceUiState {
         val totalCount: Int,
         val nextCursor: String? = null,
         val nextPage: Int? = null,
+        val reachedPageLimit: Boolean = false,
         val isLoadingMore: Boolean = false,
         val loadMoreError: UiText? = null,
         val loadMoreSessionExpired: Boolean = false
@@ -173,22 +174,24 @@ class PlaceViewModel @AssistedInject constructor(
                         val existingIds = latest.assets.mapTo(HashSet(latest.assets.size)) { it.id }
                         val uniqueNew = nextItems.filter { existingIds.add(it.id) }
                         val merged = if (uniqueNew.isEmpty()) latest.assets else latest.assets + uniqueNew
+                        val rawNextCursor = response.assets.nextCursor?.takeIf { it.isNotBlank() && it !in seenCursors }
+                        val rawNextPage = if (rawNextCursor == null && page != null) {
+                            response.assets.nextPage?.toIntOrNull()?.takeIf { it > page }
+                        } else {
+                            null
+                        }
                         val canContinue = uniqueNew.isNotEmpty() && pagesLoaded < MAX_PLACE_PAGES
-                        val nextCursor = if (canContinue) {
-                            response.assets.nextCursor?.takeIf { it.isNotBlank() && it !in seenCursors }
-                        } else {
-                            null
-                        }
-                        val nextPage = if (canContinue && nextCursor == null && page != null) {
-                            response.assets.nextPage?.toIntOrNull()?.takeIf { it > page && it <= MAX_PLACE_PAGES }
-                        } else {
-                            null
-                        }
+                        val nextCursor = if (canContinue) rawNextCursor else null
+                        val nextPage = if (canContinue) rawNextPage?.takeIf { it <= MAX_PLACE_PAGES } else null
+                        val reachedLimit = uniqueNew.isNotEmpty() &&
+                            pagesLoaded >= MAX_PLACE_PAGES &&
+                            (rawNextCursor != null || rawNextPage != null)
                         _state.value = latest.copy(
                             assets = merged,
                             totalCount = maxOf(latest.totalCount, response.assets.total, merged.size),
                             nextCursor = nextCursor,
                             nextPage = nextPage,
+                            reachedPageLimit = reachedLimit,
                             isLoadingMore = false,
                             loadMoreError = null,
                             loadMoreSessionExpired = false

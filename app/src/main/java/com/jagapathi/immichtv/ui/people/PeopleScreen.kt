@@ -64,6 +64,7 @@ import com.jagapathi.immichtv.R
 import com.jagapathi.immichtv.ui.components.ErrorMessage
 import com.jagapathi.immichtv.ui.components.TvBringIntoViewSpec
 import com.jagapathi.immichtv.ui.components.asString
+import com.jagapathi.immichtv.ui.components.requestFocusWithRetry
 import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import kotlinx.coroutines.flow.first
 
@@ -89,14 +90,21 @@ fun PeopleScreen(
     var handledRefreshTick by remember { mutableIntStateOf(refreshTick) }
     var contentHasFocus by remember { mutableStateOf(false) }
     var lastStateKey by remember { mutableStateOf<Any?>(null) }
-    var refocusError by remember { mutableStateOf(false) }
+    var pendingRefocusAfterLoad by remember { mutableStateOf(false) }
+    var refocusContent by remember { mutableStateOf(false) }
     val stateKey: Any = when (val current = state) {
         is PeopleUiState.Ready -> "ready"
         is PeopleUiState.Error -> "error:${current.isSessionExpired}"
         PeopleUiState.Loading -> "loading"
     }
     if (stateKey != lastStateKey) {
-        refocusError = lastStateKey != null && contentHasFocus
+        if (state is PeopleUiState.Loading) {
+            pendingRefocusAfterLoad = pendingRefocusAfterLoad || contentHasFocus
+            refocusContent = false
+        } else {
+            refocusContent = lastStateKey != null && (contentHasFocus || pendingRefocusAfterLoad)
+            pendingRefocusAfterLoad = false
+        }
         lastStateKey = stateKey
     }
 
@@ -124,7 +132,7 @@ fun PeopleScreen(
                     message = current.message.asString(),
                     actionLabel = stringResource(if (reauth) R.string.auth_sign_in_again else R.string.retry),
                     onAction = if (reauth) onSignInAgain else viewModel::retry,
-                    requestFocus = refocusError
+                    requestFocus = refocusContent
                 )
             }
             is PeopleUiState.Ready -> if (current.people.isEmpty()) {
@@ -134,10 +142,18 @@ fun PeopleScreen(
                     textAlign = TextAlign.Center
                 )
             } else {
+                val initialPersonId = if (focusPersonId == null && refocusContent) {
+                    current.people.firstOrNull()?.id
+                } else {
+                    null
+                }
                 PeopleGrid(
                     people = current.people,
-                    focusPersonId = focusPersonId,
-                    onPersonFocused = onPersonFocused,
+                    focusPersonId = focusPersonId ?: initialPersonId,
+                    onPersonFocused = {
+                        if (focusPersonId != null) onPersonFocused()
+                        refocusContent = false
+                    },
                     onPersonClick = onPersonClick
                 )
             }
@@ -246,10 +262,10 @@ private fun PersonCard(
     val isFocused by interactionSource.collectIsFocusedAsState()
 
     if (focusRequester != null) {
+        val currentOnFocusRequested by rememberUpdatedState(onFocusRequested)
         LaunchedEffect(focusRequester, person.id) {
-            if (focusRequester.tryRequestFocus()) {
-                onFocusRequested()
-            }
+            focusRequester.requestFocusWithRetry()
+            currentOnFocusRequested()
         }
     }
 

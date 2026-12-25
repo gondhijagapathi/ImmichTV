@@ -77,6 +77,7 @@ import com.jagapathi.immichtv.ui.components.UiText
 import com.jagapathi.immichtv.ui.components.asString
 import com.jagapathi.immichtv.ui.components.clipDrawing
 import com.jagapathi.immichtv.ui.components.columnFocus
+import com.jagapathi.immichtv.ui.components.requestFocusWithRetry
 import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -398,10 +399,10 @@ private fun ResultAssetTile(
     focusBorder: BorderStroke
 ) {
     if (pendingFocusRequester != null) {
+        val currentOnFocusRequested by rememberUpdatedState(onFocusRequested)
         LaunchedEffect(pendingFocusRequester, index) {
-            if (pendingFocusRequester.tryRequestFocus()) {
-                onFocusRequested()
-            }
+            pendingFocusRequester.requestFocusWithRetry()
+            currentOnFocusRequested()
         }
     }
 

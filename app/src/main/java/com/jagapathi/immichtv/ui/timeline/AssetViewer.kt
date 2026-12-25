@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -197,6 +198,8 @@ internal fun AssetViewer(
     // Created lazily on the first video or Live Photo, so photo-only browsing doesn't spin up ExoPlayer.
     var player by remember { mutableStateOf<Player?>(null) }
     var preparedVideoUri by remember { mutableStateOf<String?>(null) }
+    var pendingAutoPlayUri by remember { mutableStateOf<String?>(null) }
+    var livePhotoStartedPlayback by remember(displayAsset?.id) { mutableStateOf(false) }
     DisposableEffect(player) {
         val current = player
         onDispose { current?.release() }
@@ -210,6 +213,8 @@ internal fun AssetViewer(
     val slideshowPausedNow by rememberUpdatedState(isSlideshowActive && isSlideshowPaused)
     LaunchedEffect(activeVideoUri) {
         preparedVideoUri = null
+        pendingAutoPlayUri = null
+        livePhotoStartedPlayback = false
         if (activeVideoUri == null) {
             player?.stop()
             player?.clearMediaItems()
@@ -219,13 +224,14 @@ internal fun AssetViewer(
                 .setMediaId(activeVideoUri)
                 .setUri(activeVideoUri)
                 .build()
+            // Keep playWhenReady=false while preparing so MediaCodecVideoRenderer doesn't start
+            // audio or discard opening frames on PlaceholderSurface before the chosen surface attaches.
+            active.pause()
             active.setMediaItem(item)
             active.prepare()
             preparedVideoUri = activeVideoUri
             if (!slideshowPausedNow) {
-                active.play()
-            } else {
-                active.pause()
+                pendingAutoPlayUri = activeVideoUri
             }
         }
     }
@@ -233,11 +239,18 @@ internal fun AssetViewer(
     LaunchedEffect(isSlideshowActive, isSlideshowPaused, isVideo, activeVideoUri, player) {
         if (isSlideshowActive && isVideo && activeVideoUri != null) {
             val active = player ?: return@LaunchedEffect
-            if (isSlideshowPaused) active.pause() else active.play()
+            if (isSlideshowPaused) {
+                pendingAutoPlayUri = null
+                active.pause()
+            } else if (pendingAutoPlayUri == null) {
+                active.play()
+            }
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        pendingAutoPlayUri = null
         player?.pause()
+        isPlayingLivePhoto = false
         if (isSlideshowActive) isSlideshowPaused = true
     }
 
@@ -249,11 +262,35 @@ internal fun AssetViewer(
         preparedVideoUri == activeVideoUri &&
         player?.currentMediaItem?.mediaId == activeVideoUri
 
-    // Return cleanly to the high-resolution still when a Live Photo motion clip finishes or fails.
-    LaunchedEffect(isPlayingLivePhoto, isCurrentMediaPrepared, playbackState, playerError) {
-        if (isPlayingLivePhoto && isCurrentMediaPrepared &&
-            (playbackState == Player.STATE_ENDED || playerError != null)
-        ) {
+    // Safety fallback so playback still starts if a stream has no video surface events (e.g. audio-only).
+    LaunchedEffect(pendingAutoPlayUri, isCurrentMediaPrepared, playbackState) {
+        val pending = pendingAutoPlayUri ?: return@LaunchedEffect
+        if (!isCurrentMediaPrepared || playbackState != Player.STATE_READY) return@LaunchedEffect
+        delay(VideoSurfaceReadyFallbackMillis)
+        if (pendingAutoPlayUri == pending && !slideshowPausedNow) {
+            pendingAutoPlayUri = null
+            player?.play()
+        }
+    }
+
+    // Return cleanly to the high-resolution still when a Live Photo clip finishes, fails, or is paused
+    // externally (e.g. audio focus loss from Google Assistant).
+    LaunchedEffect(
+        isPlayingLivePhoto,
+        isCurrentMediaPrepared,
+        playbackState,
+        playerError,
+        showPlay,
+        pendingAutoPlayUri
+    ) {
+        if (!isPlayingLivePhoto || !isCurrentMediaPrepared) return@LaunchedEffect
+        if (!showPlay) {
+            livePhotoStartedPlayback = true
+        }
+        val pausedAfterStart = pendingAutoPlayUri == null &&
+            showPlay &&
+            (livePhotoStartedPlayback || playbackState == Player.STATE_READY)
+        if (playbackState == Player.STATE_ENDED || playerError != null || pausedAfterStart) {
             isPlayingLivePhoto = false
         }
     }
@@ -308,7 +345,7 @@ internal fun AssetViewer(
     var detailsShownAt by remember { mutableIntStateOf(0) }
     var showDetails by remember { mutableStateOf(!startInSlideshow) }
     // Keep details visible when a video is paused/ended, slideshow is paused, or stack strip is open.
-    val keepDetails = (isVideo && showPlay && !isSlideshowActive) ||
+    val keepDetails = (isVideo && showPlay && pendingAutoPlayUri == null && !isSlideshowActive) ||
         (isSlideshowActive && isSlideshowPaused) ||
         isStackStripOpen
     LaunchedEffect(detailsShownAt, keepDetails, isSlideshowActive) {
@@ -438,16 +475,29 @@ internal fun AssetViewer(
         NoWindowShadow()
         val focusRequester = remember { FocusRequester() }
         var controlsFocused by remember { mutableStateOf(false) }
+        var hadControlsFocus by remember { mutableStateOf(false) }
         // Set by Down until the bottom controls (video, photo actions, or slideshow HUD) take focus.
         var focusControls by remember { mutableStateOf(false) }
         var lastSeekAt by remember { mutableLongStateOf(0L) }
         val hasPhotoActions = layout.assetCount > 1 || hasLivePhoto || (loadStack != null && stackId != null && stackCount > 1) || loadAssetInfo != null
 
         LaunchedEffect(Unit) { focusRequester.tryRequestFocus() }
-        // Take focus back whenever overlays/controls close so D-pad keys never go dead.
-        LaunchedEffect(showDetails, isInfoOpen, isStackStripOpen) {
+        // Take focus back whenever overlays/controls close or unmount while focused so D-pad keys never go dead.
+        LaunchedEffect(controlsFocused, showDetails, isInfoOpen, isStackStripOpen, focusControls) {
+            if (controlsFocused) {
+                hadControlsFocus = true
+            } else if (hadControlsFocus && !isInfoOpen && !isStackStripOpen && !focusControls) {
+                hadControlsFocus = false
+                if (!focusRequester.tryRequestFocus()) {
+                    withFrameNanos { }
+                    if (!controlsFocused && !isInfoOpen && !isStackStripOpen && !focusControls) {
+                        focusRequester.tryRequestFocus()
+                    }
+                }
+            }
             if (!showDetails && !isInfoOpen && !isStackStripOpen) {
                 focusControls = false
+                hadControlsFocus = false
                 focusRequester.tryRequestFocus()
             }
         }
@@ -560,15 +610,23 @@ internal fun AssetViewer(
                         }
                         ViewerAction.PlayPause -> if (isSlideshowActive) {
                             isSlideshowPaused = !isSlideshowPaused
-                            if (isSlideshowPaused) detailsShownAt++ else showDetails = false
+                            if (isSlideshowPaused) {
+                                detailsShownAt++
+                            } else {
+                                detailsShownAt = 0
+                                showDetails = false
+                            }
                         } else {
+                            pendingAutoPlayUri = null
                             playPause?.onClick()
                             detailsShownAt++
                         }
                         ViewerAction.Play -> if (isSlideshowActive) {
                             isSlideshowPaused = false
+                            detailsShownAt = 0
                             showDetails = false
                         } else {
+                            pendingAutoPlayUri = null
                             player?.let { Util.handlePlayButtonAction(it) }
                             detailsShownAt++
                         }
@@ -576,6 +634,7 @@ internal fun AssetViewer(
                             isSlideshowPaused = true
                             detailsShownAt++
                         } else {
+                            pendingAutoPlayUri = null
                             player?.let { Util.handlePauseButtonAction(it) }
                             detailsShownAt++
                         }
@@ -602,7 +661,16 @@ internal fun AssetViewer(
                         VideoSurface(
                             player = active,
                             showBuffering = isVideo,
-                            showError = isVideo
+                            showError = isVideo,
+                            onSurfaceReady = {
+                                if (pendingAutoPlayUri != null &&
+                                    pendingAutoPlayUri == activeVideoUri &&
+                                    !slideshowPausedNow
+                                ) {
+                                    pendingAutoPlayUri = null
+                                    active.play()
+                                }
+                            }
                         ) {
                             ViewerImage(
                                 asset = displayAsset,
@@ -776,7 +844,10 @@ internal fun AssetViewer(
                                 thumbnailUrl = thumbnailUrl,
                                 imageLoader = imageLoader,
                                 onSelectAsset = { picked -> selectedStackAsset = picked },
-                                onRetry = { stackRetryTick++ },
+                                onRetry = {
+                                    focusRequester.tryRequestFocus()
+                                    stackRetryTick++
+                                },
                                 onClose = {
                                     isStackStripOpen = false
                                     focusRequester.tryRequestFocus()
@@ -1265,6 +1336,7 @@ private fun AssetDetails(
 private val DetailsScrim = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))
 private const val DetailsVisibleMillis = 4000L
 private const val SeekRepeatMillis = 250L
+private const val VideoSurfaceReadyFallbackMillis = 300L
 private const val LivePhotoAutoPlayDelayMillis = 350L
 private const val SlideshowCrossfadeMillis = 700
 private const val SlideshowUnloadedTimeoutMillis = 12_000L

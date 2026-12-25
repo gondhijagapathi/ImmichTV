@@ -39,12 +39,22 @@ import androidx.media3.common.util.UnstableApi
  * configures directly against the matching surface type without switching mid-playback.
  */
 @Composable
-internal fun VideoSurfaceView(player: Player, modifier: Modifier = Modifier) {
+internal fun VideoSurfaceView(
+    player: Player,
+    modifier: Modifier = Modifier,
+    onSurfaceReady: (() -> Unit)? = null
+) {
     AndroidView(
         factory = ::VideoSurfaceFrame,
         modifier = modifier,
-        onRelease = { it.player = null },
-        update = { it.player = player }
+        onRelease = {
+            it.onSurfaceReady = null
+            it.player = null
+        },
+        update = {
+            it.onSurfaceReady = onSurfaceReady
+            it.player = player
+        }
     )
 }
 
@@ -77,6 +87,16 @@ internal fun selectVideoSurfaceMode(tracks: Tracks): VideoSurfaceMode {
     return if (unselectedRotation == 0) VideoSurfaceMode.SurfaceView else VideoSurfaceMode.TextureView
 }
 
+@OptIn(UnstableApi::class)
+private fun isAudioOnlyTracks(tracks: Tracks): Boolean {
+    var hasAudio = false
+    for (group in tracks.groups) {
+        if (group.type == C.TRACK_TYPE_VIDEO) return false
+        if (group.type == C.TRACK_TYPE_AUDIO) hasAudio = true
+    }
+    return hasAudio
+}
+
 internal class VideoSurfaceFrame(context: Context) : FrameLayout(context) {
     private var surfaceSyncGroup: SurfaceSyncGroup? = null
     private val syncResizeRunnable = Runnable {
@@ -89,15 +109,25 @@ internal class VideoSurfaceFrame(context: Context) : FrameLayout(context) {
         private set
     internal var surfaceMode: VideoSurfaceMode = VideoSurfaceMode.None
         private set
+    internal var onSurfaceReady: (() -> Unit)? = null
 
     private val listener = object : Player.Listener {
         override fun onTracksChanged(tracks: Tracks) {
             val activePlayer = player ?: return
             if (!activePlayer.isCommandAvailable(Player.COMMAND_GET_TRACKS)) return
-            applySurfaceMode(activePlayer, selectVideoSurfaceMode(tracks))
+            val desiredMode = selectVideoSurfaceMode(tracks)
+            applySurfaceMode(activePlayer, desiredMode)
+            if (desiredMode == VideoSurfaceMode.None) {
+                if (isAudioOnlyTracks(tracks)) onSurfaceReady?.invoke()
+            } else if (hasReadySurface()) {
+                onSurfaceReady?.invoke()
+            }
         }
 
         override fun onSurfaceSizeChanged(width: Int, height: Int) {
+            if (width != 0 && height != 0 && surfaceMode != VideoSurfaceMode.None) {
+                onSurfaceReady?.invoke()
+            }
             if (Build.VERSION.SDK_INT == 34 && activeSurfaceView != null) {
                 post(syncResizeRunnable)
             }
@@ -116,14 +146,27 @@ internal class VideoSurfaceFrame(context: Context) : FrameLayout(context) {
             field = value
             if (value != null) {
                 value.addListener(listener)
-                val initialMode = if (value.isCommandAvailable(Player.COMMAND_GET_TRACKS)) {
+                val canGetTracks = value.isCommandAvailable(Player.COMMAND_GET_TRACKS)
+                val initialMode = if (canGetTracks) {
                     selectVideoSurfaceMode(value.currentTracks)
                 } else {
                     VideoSurfaceMode.SurfaceView
                 }
                 applySurfaceMode(value, initialMode)
+                if (!canGetTracks ||
+                    hasReadySurface() ||
+                    (initialMode == VideoSurfaceMode.None && isAudioOnlyTracks(value.currentTracks))
+                ) {
+                    onSurfaceReady?.invoke()
+                }
             }
         }
+
+    private fun hasReadySurface(): Boolean = when (surfaceMode) {
+        VideoSurfaceMode.SurfaceView -> activeSurfaceView?.holder?.surface?.isValid == true
+        VideoSurfaceMode.TextureView -> activeTextureView?.isAvailable == true
+        VideoSurfaceMode.None -> false
+    }
 
     private fun applySurfaceMode(activePlayer: Player, desiredMode: VideoSurfaceMode) {
         if (desiredMode == surfaceMode) return

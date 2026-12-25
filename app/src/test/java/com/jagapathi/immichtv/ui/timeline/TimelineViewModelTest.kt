@@ -499,4 +499,37 @@ class TimelineViewModelTest {
         val stackAssets = viewModel.loadStack("stk-1")
         assertEquals(listOf("ok-1", "ok-2"), stackAssets.map { it.id })
     }
+
+    @Test
+    fun `refreshIfStale retries failed months even when time buckets are unchanged`() = runBlocking {
+        var failMonthBucket = true
+        val viewModel = viewModel { request ->
+            when (request.url.encodedPath) {
+                "/api/timeline/buckets" -> respondJson("""[{"timeBucket": "2024-05-01", "count": 1}]""")
+                "/api/timeline/bucket" -> if (failMonthBucket) {
+                    respondJson("{}", HttpStatusCode.InternalServerError)
+                } else {
+                    respondJson(bucket("a1"))
+                }
+                else -> respondJson("{}", HttpStatusCode.NotFound)
+            }
+        }
+        viewModel.state.await { it is TimelineUiState.Ready }
+
+        // Initial month load fails -> monthError banner is shown and month 0 stays unloaded.
+        viewModel.loadMonths(0..0)
+        assertNotNull(viewModel.monthError.await { it != null })
+
+        // Connectivity recovers and staleness window passes with identical bucket counts.
+        failMonthBucket = false
+        nowMillis += MonotonicClock.STALE_REFRESH_MILLIS
+        viewModel.refreshIfStale()
+        viewModel.activeRefreshJob?.join()
+
+        val recovered = viewModel.state.await {
+            it is TimelineUiState.Ready && it.layout.months.single().assets != null
+        } as TimelineUiState.Ready
+        assertEquals(listOf("a1"), recovered.layout.months.single().assets!!.map { it.id })
+        assertNull(viewModel.monthError.value)
+    }
 }

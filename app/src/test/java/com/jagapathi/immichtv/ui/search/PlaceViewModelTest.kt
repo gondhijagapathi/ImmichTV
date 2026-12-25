@@ -215,4 +215,30 @@ class PlaceViewModelTest {
         } as PlaceUiState.Ready
         assertEquals(listOf("p1-profile2"), switched.assets.map { it.id })
     }
+
+    @Test
+    fun `flags reachedPageLimit when pagination hits MAX_PLACE_PAGES with more pages available`() = runBlocking {
+        var pageCounter = 0
+        val viewModel = viewModel("Kyoto") {
+            pageCounter++
+            respondJson(
+                """{
+                  "assets": {
+                    "count": 1, "total": 9999, "nextCursor": "cur-${pageCounter + 1}",
+                    "items": [{"id": "k-$pageCounter", "type": "IMAGE", "localDateTime": "2024-06-01T10:00:00.000Z"}]
+                  }
+                }"""
+            )
+        }
+        viewModel.state.await { it is PlaceUiState.Ready }
+
+        repeat(49) {
+            viewModel.loadMore()
+            viewModel.activeLoadMoreJob?.join()
+        }
+        val capped = viewModel.state.value as PlaceUiState.Ready
+        assertEquals(50, capped.assets.size)
+        assertFalse(capped.hasMore)
+        assertTrue(capped.reachedPageLimit)
+    }
 }

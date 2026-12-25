@@ -55,6 +55,9 @@ fun TvTextField(
     val currentValue by rememberUpdatedState(value)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnKeyboardAction by rememberUpdatedState(onKeyboardAction)
+    // Values emitted by user input that haven't echoed back through `value` yet; prevents
+    // 1-frame-stale recompositions from overwriting rapid keystrokes or jumping the cursor.
+    val pendingEmittedValues = remember { ArrayDeque<String>() }
     var isEditing by remember { mutableStateOf(false) }
     var sawImeVisible by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -63,10 +66,22 @@ fun TvTextField(
 
     LaunchedEffect(textFieldState) {
         snapshotFlow { textFieldState.text.toString() }.collect { text ->
-            if (text != currentValue) currentOnValueChange(text)
+            if (text != currentValue) {
+                if (pendingEmittedValues.size >= MAX_PENDING_EMITTED_VALUES) {
+                    pendingEmittedValues.removeFirst()
+                }
+                pendingEmittedValues.addLast(text)
+                currentOnValueChange(text)
+            }
         }
     }
     LaunchedEffect(value) {
+        val echoedIndex = pendingEmittedValues.indexOf(value)
+        if (echoedIndex >= 0) {
+            repeat(echoedIndex + 1) { pendingEmittedValues.removeFirst() }
+            return@LaunchedEffect
+        }
+        pendingEmittedValues.clear()
         if (textFieldState.text.toString() != value) {
             textFieldState.setTextAndPlaceCursorAtEnd(value)
         }
@@ -164,3 +179,5 @@ fun TvTextField(
         }
     )
 }
+
+private const val MAX_PENDING_EMITTED_VALUES = 64

@@ -245,7 +245,7 @@ class TimelineViewModel @AssistedInject constructor(
                     val serverUrl = apiService.baseUrl ?: throw IllegalStateException("Server URL not configured")
                     val apiBaseUrl = ImmichApiService.apiBaseUrl(serverUrl)
                     val newMonths = apiService.getTimeBuckets(query).mapNotNull { it.toTimelineMonth() }
-                    synchronized(refreshLock) {
+                    val shouldRetryFailedMonths = synchronized(refreshLock) {
                         if (loadGeneration != expectedGeneration || refreshJob !== self) return@launch
                         lastLoadCompletedAtMillis = clock.elapsedRealtimeMillis()
                         if (showIndicator) _isRefreshing.value = false
@@ -254,13 +254,18 @@ class TimelineViewModel @AssistedInject constructor(
                             current != null &&
                             current.apiBaseUrl == apiBaseUrl &&
                             current.months.hasSameBucketsAs(newMonths)
-                        if (!unchanged) {
+                        val retryFailed = if (!unchanged) {
                             clearMonthLoads()
                             _monthError.value = null
                             months.value = Months.Loaded(++nextLoadId, apiBaseUrl, newMonths)
+                            false
+                        } else {
+                            synchronized(monthLoadsLock) { failedMonths.isNotEmpty() }
                         }
                         refreshJob = null
+                        retryFailed
                     }
+                    if (shouldRetryFailedMonths) retryFailedMonths()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

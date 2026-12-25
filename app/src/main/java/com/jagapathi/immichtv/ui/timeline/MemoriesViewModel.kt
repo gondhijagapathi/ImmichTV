@@ -171,7 +171,7 @@ class MemoriesViewModel internal constructor(
                                 _state.value = MemoriesUiState()
                             }
                             FetchResult.IgnoredError -> {
-                                if (isInitial) {
+                                if (isInitial || lastLoadCompletedAtMillis == null) {
                                     lastLoadCompletedAtMillis = clock.elapsedRealtimeMillis()
                                     lastFetchedDate = today
                                 }

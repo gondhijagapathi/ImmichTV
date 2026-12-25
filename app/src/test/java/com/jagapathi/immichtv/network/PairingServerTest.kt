@@ -260,4 +260,51 @@ class PairingServerTest {
             }
         }
     }
+
+    @Test
+    fun `rejects CR-flood request line without wedging worker threads and rejects overflow connections`() {
+        startLoopback().use { session ->
+            val port = session.info.manualUrl.substringAfterLast(':').toInt()
+
+            // Stream more than MAX_REQUEST_LINE_BYTES (2048) of '\r' without '\n' -> server must drop quickly.
+            java.net.Socket("127.0.0.1", port).use { flood ->
+                flood.soTimeout = 2_000
+                val out = flood.getOutputStream()
+                out.write(ByteArray(3_000) { '\r'.code.toByte() })
+                out.flush()
+                assertEquals(-1, flood.getInputStream().read())
+            }
+
+            // Server must remain responsive after CR flood.
+            client.newCall(Request.Builder().url(session.info.qrUrl).get().build()).execute().use { res ->
+                assertEquals(200, res.code)
+            }
+
+            // Hold all 4 workers busy with slow sockets; a 5th connection must be rejected immediately
+            // (EOF on read) rather than queued unboundedly.
+            val stalled = List(4) {
+                java.net.Socket("127.0.0.1", port).apply {
+                    getOutputStream().write("GET ".toByteArray())
+                    getOutputStream().flush()
+                }
+            }
+            try {
+                // Give acceptLoop a brief moment to hand the 4 stalled sockets to all 4 workers.
+                Thread.sleep(100)
+                java.net.Socket("127.0.0.1", port).use { overflow ->
+                    overflow.soTimeout = 2_000
+                    assertEquals(-1, overflow.getInputStream().read())
+                }
+            } finally {
+                // Closing session must also forcibly close stalled active sockets immediately.
+                session.close()
+                for (s in stalled) {
+                    try {
+                        s.close()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+    }
 }
