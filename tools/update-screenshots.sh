@@ -71,3 +71,18 @@ cd "$ROOT_DIR"
 
 echo "Updated screenshots in $OUTPUT_DIR:"
 ls -lh "$OUTPUT_DIR"/*.jpg
+
+if [ "$OUTPUT_DIR" = "$ROOT_DIR/docs/screenshots" ]; then
+    FASTLANE_IMAGES="$ROOT_DIR/fastlane/metadata/android/en-US/images"
+    mkdir -p "$FASTLANE_IMAGES/tvScreenshots" "$FASTLANE_IMAGES/phoneScreenshots"
+    FASTLANE_SHOTS=(timeline scrubber photo details albums search)
+    for i in "${!FASTLANE_SHOTS[@]}"; do
+        n=$((i + 1))
+        src="$OUTPUT_DIR/${FASTLANE_SHOTS[$i]}.jpg"
+        if [ -f "$src" ]; then
+            cp "$src" "$FASTLANE_IMAGES/tvScreenshots/${n}.jpg"
+            cp "$src" "$FASTLANE_IMAGES/phoneScreenshots/${n}.jpg"
+        fi
+    done
+    echo "Synced Fastlane screenshots under $FASTLANE_IMAGES"
+fi

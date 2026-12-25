@@ -1,0 +1,19 @@
+ImmichTV is an unofficial, open-source Android TV client for browsing your self-hosted Immich photo and video library from the couch. Built specifically for TV remotes with smooth D-pad navigation, even on modest TV hardware.
+
+Outside of signing in and out, ImmichTV is strictly read-only: it never uploads, edits, or deletes anything on your server. There are no ads, analytics, or telemetry.
+
+Key features:
+- Timeline and Memories: Browse your full library newest-first grouped by day, including partner-shared photos and stack covers, with an "On This Day" Memories strip on Home.
+- Fast timeline scrubber: Jump across months and years in a couple of clicks using the year-labeled scrubber rail, with instant ThumbHash placeholders while thumbnails load.
+- Favorites, Albums, People, Search and Places: Browse favorited items, owned and shared albums grouped by year, named people, CLIP/ML Smart Search (with optional TV voice input), and a Places grid grouped by city.
+- Full-screen viewer: Optional 4K / fullsize display with automatic preview fallback, Live Photo motion playback, Stack filmstrip browsing, video playback with seeking and media keys, and a translucent EXIF / camera / location / people details drawer.
+- Couch Slideshow mode: Full-screen slideshows with smooth crossfades, optional Ken Burns zoom, configurable intervals, shuffle, video-end auto-advance, and optional date/clock overlays.
+- PIN-safe Android TV Screensaver: Opt-in DreamService screensaver showing Favorites, Recent, or All library photos with OLED pixel-shift protection and strict PIN-lock privacy controls.
+- Flexible sign-in: Sign in with Email & Password or a scoped read-only Immich API key (ideal for OIDC/SSO servers), discover LAN instances via mDNS, add custom HTTP headers for reverse proxies (such as Cloudflare Access), or scan a local Wi-Fi QR code to enter credentials from your phone with no third-party relay.
+- Multiple household profiles: Sign in to multiple Immich accounts across one or more servers, switch profiles on launch, and optionally protect any profile with a local 4-digit PIN.
+
+Requirements:
+- Android TV or Google TV running Android 9 (API 28) or later.
+- A reachable self-hosted Immich server (targets the Immich v4 API with fallbacks for older servers).
+
+ImmichTV is an independent community project and is not affiliated with or endorsed by the Immich project.

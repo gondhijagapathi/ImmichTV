@@ -1,0 +1,5 @@
+Initial release of ImmichTV for Android TV.
+- Day-grouped photo timeline with month/year scrubber and ThumbHash placeholders.
+- Full-screen photo and video viewer with remote media key support.
+- Albums (owned and shared) and People tabs with dedicated timelines.
+- Read-only API key login via local QR phone pairing or manual entry.

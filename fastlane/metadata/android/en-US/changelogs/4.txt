@@ -1,0 +1,5 @@
+- Favorites tab, On This Day Memories strip, CLIP Smart Search (with voice input), and Places by city.
+- 4K/fullsize viewer with preview fallback, Live Photos, Stacks, EXIF drawer, and couch Slideshow mode.
+- Opt-in PIN-safe Android TV DreamService screensaver with OLED pixel shift.
+- API key sign-in, custom reverse-proxy HTTP headers, mDNS LAN discovery, and local QR phone pairing.
+- Settings server diagnostics, cache controls, and vertical video rotation fix on Android TV.

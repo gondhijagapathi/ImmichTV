@@ -88,6 +88,7 @@ class SettingsViewModel @Inject constructor(
 
     val appVersionName: String = BuildConfig.VERSION_NAME
     val appVersionCode: Int = BuildConfig.VERSION_CODE
+    val isUpdateCheckEnabled: Boolean = BuildConfig.ENABLE_UPDATE_CHECK
 
     private val _pinDialog = MutableStateFlow<SettingsPinDialog?>(null)
     val pinDialog: StateFlow<SettingsPinDialog?> = _pinDialog.asStateFlow()
@@ -382,7 +383,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun checkForUpdates() {
-        if (_updateState.value is UpdateUiState.Checking) return
+        if (!isUpdateCheckEnabled || _updateState.value is UpdateUiState.Checking) return
         updateJob?.cancel()
         _updateState.value = UpdateUiState.Checking
         updateJob = viewModelScope.launch {
