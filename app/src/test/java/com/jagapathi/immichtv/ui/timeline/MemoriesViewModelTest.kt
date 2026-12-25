@@ -111,7 +111,9 @@ class MemoriesViewModelTest {
     """
 
     @Test
-    fun `loads memories with ISO instant, parses birthday and year fallback, filters unusable assets`() = runBlocking {
+    fun `loads memories with local ISO date, parses birthday and year fallback, filters unusable assets`() = runBlocking {
+        // 20:30 EST on Dec 23 (already Dec 24 in UTC) should still request Dec 23.
+        nowInstant = Instant.parse("2026-12-24T01:30:00Z")
         val viewModel = viewModel {
             respondJson(
                 "[${memoryJson("m1", 2023, "a1")}, ${memoryJson("m2", year = null, assetId = "a2", type = "birthday", personName = "Asha")}, {\"id\": \"empty\", \"assets\": []}]"
@@ -128,7 +130,7 @@ class MemoriesViewModelTest {
         assertTrue(asset.isImage)
         assertTrue(asset.isFavorite)
         assertEquals("Goa", asset.city)
-        assertEquals("2026-12-23T18:30:00Z", immich.requests.single().url.parameters["for"])
+        assertEquals("2026-12-23", immich.requests.single().url.parameters["for"])
 
         val birthday = state.memories[1]
         assertEquals("birthday", birthday.type)
@@ -177,7 +179,7 @@ class MemoriesViewModelTest {
         viewModel.refreshIfStale()
         viewModel.activeRefreshJob?.join()
         assertEquals(2024, viewModel.state.value.memories.single().year)
-        assertEquals("2026-12-24T05:01:00Z", immich.requests.last().url.parameters["for"])
+        assertEquals("2026-12-24", immich.requests.last().url.parameters["for"])
 
         // Transient error on stale refresh keeps existing memories intact.
         failStatus = HttpStatusCode.ServiceUnavailable

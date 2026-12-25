@@ -611,7 +611,7 @@ class ImmichApiServiceTest {
     }
 
     @Test
-    fun `getMemories sends ISO instant parameter and omits it when null`() = runBlocking {
+    fun `getMemories sends ISO date parameter and omits it when null`() = runBlocking {
         val captured = mutableListOf<HttpRequestData>()
         val client = jsonClient { request ->
             captured += request
@@ -637,10 +637,10 @@ class ImmichApiServiceTest {
         }
         val api = ImmichApiService(client, mockConfig)
 
-        val memories = api.getMemories(Instant.parse("2026-12-23T18:30:00Z"))
-        api.getMemories(forTime = null)
+        val memories = api.getMemories(LocalDate.of(2026, 12, 23))
+        api.getMemories(forDate = null)
 
-        assertEquals("2026-12-23T18:30:00Z", captured[0].url.parameters["for"])
+        assertEquals("2026-12-23", captured[0].url.parameters["for"])
         assertEquals("Bearer dummy-token", captured[0].headers[HttpHeaders.Authorization])
         assertNull(captured[1].url.parameters["for"])
         val memory = memories.single()
@@ -648,6 +648,49 @@ class ImmichApiServiceTest {
         assertEquals(2023, memory.data?.year)
         assertEquals("a1", memory.assets.single().id)
         assertEquals("Hyderabad", memory.assets.single().exifInfo?.city)
+    }
+
+    @Test
+    fun `getMemories retries with ISO datetime on HTTP 400 and does not retry other errors`() = runBlocking {
+        val captured = mutableListOf<String?>()
+        val client = jsonClient { request ->
+            val forParam = request.url.parameters["for"]
+            captured += forParam
+            if (forParam == "2026-12-23") {
+                respond(
+                    """{"message":"Validation failed"}""",
+                    HttpStatusCode.BadRequest,
+                    jsonHeaders
+                )
+            } else {
+                respond(
+                    """[{"id": "mem-legacy", "type": "on_this_day", "data": {"year": 2022}, "assets": []}]""",
+                    HttpStatusCode.OK,
+                    jsonHeaders
+                )
+            }
+        }
+        val api = ImmichApiService(client, mockConfig)
+
+        val memories = api.getMemories(LocalDate.of(2026, 12, 23))
+
+        assertEquals(listOf("2026-12-23", "2026-12-23T12:00:00Z"), captured)
+        assertEquals("mem-legacy", memories.single().id)
+
+        // Non-400 client errors (e.g. 404 on older servers) must not trigger a retry.
+        val notFoundCaptured = mutableListOf<String?>()
+        val notFoundClient = jsonClient { request ->
+            notFoundCaptured += request.url.parameters["for"]
+            respond("""{"message":"Not found"}""", HttpStatusCode.NotFound, jsonHeaders)
+        }
+        val notFoundApi = ImmichApiService(notFoundClient, mockConfig)
+        try {
+            notFoundApi.getMemories(LocalDate.of(2026, 12, 23))
+            fail("Expected 404 exception")
+        } catch (_: Exception) {
+            // Expected
+        }
+        assertEquals(listOf("2026-12-23"), notFoundCaptured)
     }
 
     @Test

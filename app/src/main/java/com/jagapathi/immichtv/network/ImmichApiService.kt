@@ -26,11 +26,13 @@ import com.jagapathi.immichtv.model.TimelineQuery
 import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.engine.okhttp.*
+import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.contentLength
 import io.ktor.http.contentType
@@ -46,6 +48,8 @@ import kotlinx.io.readByteArray
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 class ImmichApiService(
     private val client: HttpClient = createDefaultClient(),
@@ -402,18 +406,31 @@ class ImmichApiService(
     }
 
     /**
-     * Fetches memories visible at [forTime] (an ISO-8601 instant, matching Immich's `date-time`
-     * `for` parameter so UTC-negative servers evaluate `showAt <= for` accurately).
+     * Fetches memories visible on [forDate] (`YYYY-MM-DD`, matching Immich v3.0.3+'s `date`
+     * `for` parameter and Immich v2.x). If the server rejects the date-only format with HTTP 400
+     * (Immich v3.0.0–v3.0.2 temporarily validated `for` as a full ISO-8601 `date-time`), retries
+     * once with a noon-UTC ISO-8601 timestamp for the same calendar date.
      */
-    suspend fun getMemories(forTime: Instant? = null): List<ImmichMemoryDto> {
+    suspend fun getMemories(forDate: LocalDate? = null): List<ImmichMemoryDto> {
         val creds = requireCredentials()
         return withContext(Dispatchers.IO) {
-            client.get(getFullUrl(creds.serverUrl, "memories")) {
-                applyAuth(creds)
-                parameter("for", forTime?.toString())
-            }.body()
+            try {
+                fetchMemories(creds, forDate?.toString())
+            } catch (e: ClientRequestException) {
+                if (forDate != null && e.response.status == HttpStatusCode.BadRequest) {
+                    fetchMemories(creds, forDate.atTime(12, 0).toInstant(ZoneOffset.UTC).toString())
+                } else {
+                    throw e
+                }
+            }
         }
     }
+
+    private suspend fun fetchMemories(creds: ImmichCredentials, forParam: String?): List<ImmichMemoryDto> =
+        client.get(getFullUrl(creds.serverUrl, "memories")) {
+            applyAuth(creds)
+            parameter("for", forParam)
+        }.body()
 
     /** Returns one representative asset per city present in the user's library. */
     suspend fun getAssetsByCity(): List<ImmichAssetDto> {

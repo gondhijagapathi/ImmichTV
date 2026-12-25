@@ -154,7 +154,7 @@ class MemoriesViewModel internal constructor(
                 try {
                     val now = nowProvider()
                     val today = now.atZone(zoneProvider()).toLocalDate()
-                    val result = fetchMemoriesResult(now)
+                    val result = fetchMemoriesResult(today)
                     synchronized(refreshLock) {
                         if (loadGeneration != expectedGeneration || activeJob !== self) return@launch
                         when (result) {
@@ -195,10 +195,10 @@ class MemoriesViewModel internal constructor(
         data object IgnoredError : FetchResult
     }
 
-    private suspend fun fetchMemoriesResult(now: Instant): FetchResult = try {
+    private suspend fun fetchMemoriesResult(forDate: LocalDate): FetchResult = try {
         val serverUrl = apiService.baseUrl ?: return FetchResult.IgnoredError
         val apiBaseUrl = ImmichApiService.apiBaseUrl(serverUrl)
-        val raw = apiService.getMemories(forTime = now)
+        val raw = apiService.getMemories(forDate = forDate)
         val memories = withContext(Dispatchers.Default) {
             raw.mapNotNull { it.toMemoryUi() }
         }
@@ -206,7 +206,7 @@ class MemoriesViewModel internal constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.d(TAG, "Skipping memories header", e)
+        Log.w(TAG, "Skipping memories header", e)
         if (e.isSessionExpired()) FetchResult.SessionExpired else FetchResult.IgnoredError
     }
 
