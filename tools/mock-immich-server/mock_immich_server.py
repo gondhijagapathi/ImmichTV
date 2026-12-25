@@ -708,6 +708,20 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 3 and parts[0] == "users" and parts[2] == "profile-image":
             return self.send_image(f"profile-{parts[1]}", lambda out: self.render_avatar(out, "#5c6bc0", "DU"))
         if path == "/memories":
+            for_param = params.get("for")
+            if for_param is not None:
+                valid = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", for_param))
+                if valid:
+                    try:
+                        date.fromisoformat(for_param)
+                    except ValueError:
+                        valid = False
+                if not valid:
+                    return self.send_json({
+                        "message": "Validation failed",
+                        "errors": [{"code": "invalid_format", "format": "date", "path": ["for"],
+                                    "message": "Invalid input: expected ISO date string (YYYY-MM-DD), received string"}],
+                    }, HTTPStatus.BAD_REQUEST)
             return self.send_json([self.memory_response(memory) for memory in self.library.memories])
         if path == "/search/cities":
             return self.send_json([self.asset_response(asset) for asset in self.library.city_assets()])
