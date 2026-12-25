@@ -577,7 +577,7 @@ private fun LanDiscoveryDialog(
     val firstItemFocus = remember { FocusRequester() }
     val closeFocus = remember { FocusRequester() }
 
-    LaunchedEffect(servers.isNotEmpty()) {
+    LaunchedEffect(servers.isNotEmpty(), isDiscovering) {
         val target = if (servers.isNotEmpty()) firstItemFocus else closeFocus
         if (!target.tryRequestFocus()) {
             withFrameNanos { }
@@ -799,6 +799,19 @@ private fun PhonePairingDialog(
                                         .padding(10.dp)
                                 )
                             }
+                        }
+                    }
+                    PairingUiState.Starting -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = stringResource(R.string.pairing_starting),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                     is PairingUiState.Error -> {

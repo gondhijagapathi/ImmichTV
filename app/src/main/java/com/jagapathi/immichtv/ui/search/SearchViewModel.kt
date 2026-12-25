@@ -45,8 +45,13 @@ sealed interface PlacesUiState {
 @Immutable
 sealed interface SearchResultsUiState {
     data object Idle : SearchResultsUiState
-    data class Loading(val query: String) : SearchResultsUiState
-    data class Error(val query: String, val message: UiText, val isSessionExpired: Boolean = false) : SearchResultsUiState
+    data class Loading(val query: String, val searchId: Int = 0) : SearchResultsUiState
+    data class Error(
+        val query: String,
+        val message: UiText,
+        val isSessionExpired: Boolean = false,
+        val searchId: Int = 0
+    ) : SearchResultsUiState
     data class Ready(
         val query: String,
         val assets: List<TimelineAsset>,
@@ -54,7 +59,8 @@ sealed interface SearchResultsUiState {
         val nextPage: Int? = null,
         val isLoadingMore: Boolean = false,
         val loadMoreError: UiText? = null,
-        val loadMoreSessionExpired: Boolean = false
+        val loadMoreSessionExpired: Boolean = false,
+        val searchId: Int = 0
     ) : SearchResultsUiState {
         val hasMore: Boolean get() = nextPage != null
     }
@@ -169,7 +175,7 @@ class SearchViewModel @Inject constructor(
             val expectedProfileGen = profileGeneration
             val expectedSearchGen = ++searchGeneration
             _submittedQuery.value = trimmed
-            _searchState.value = SearchResultsUiState.Loading(trimmed)
+            _searchState.value = SearchResultsUiState.Loading(trimmed, searchId = expectedSearchGen)
             viewModelScope.launch(start = CoroutineStart.LAZY) {
                 val self = currentCoroutineContext()[Job]
                 try {
@@ -192,7 +198,8 @@ class SearchViewModel @Inject constructor(
                             query = trimmed,
                             assets = items,
                             apiBaseUrl = apiBaseUrl,
-                            nextPage = nextPage
+                            nextPage = nextPage,
+                            searchId = expectedSearchGen
                         )
                         searchJob = null
                     }
@@ -206,7 +213,12 @@ class SearchViewModel @Inject constructor(
                         if (profileGeneration != expectedProfileGen || searchGeneration != expectedSearchGen || searchJob !== self) {
                             return@launch
                         }
-                        _searchState.value = SearchResultsUiState.Error(trimmed, message, sessionExpired)
+                        _searchState.value = SearchResultsUiState.Error(
+                            query = trimmed,
+                            message = message,
+                            isSessionExpired = sessionExpired,
+                            searchId = expectedSearchGen
+                        )
                         searchJob = null
                     }
                 } finally {

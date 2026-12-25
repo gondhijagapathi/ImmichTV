@@ -153,18 +153,7 @@ private fun ScreensaverSlideshowCanvas(
         imageLoader.enqueue(request)
     }
 
-    // Backed-off skip when an individual slide fails completely; stops fast-skipping once all slides fail.
-    LaunchedEffect(failedAdvanceToken) {
-        if (failedAdvanceToken == 0) return@LaunchedEffect
-        if (consecutiveErrors < slides.size && slides.size > 1) {
-            delay(ErrorSkipBackoffMillis)
-            currentIndex = (safeIndex + 1) % slides.size
-        }
-    }
-
-    // Advance slides on interval; cycleCount guarantees periodic refresh even when slides.size == 1.
-    LaunchedEffect(slides, safeIndex, cycleCount, preferences.intervalSeconds) {
-        delay(preferences.intervalSeconds * 1000L)
+    fun advanceToNextSlide() {
         val next = safeIndex + 1
         if (next >= slides.size) {
             currentOnCycleFinished()
@@ -173,6 +162,21 @@ private fun ScreensaverSlideshowCanvas(
         } else {
             currentIndex = next
         }
+    }
+
+    // Backed-off skip when an individual slide fails completely; stops fast-skipping once all slides fail.
+    LaunchedEffect(failedAdvanceToken) {
+        if (failedAdvanceToken == 0) return@LaunchedEffect
+        if (consecutiveErrors < slides.size && slides.size > 1) {
+            delay(ErrorSkipBackoffMillis)
+            advanceToNextSlide()
+        }
+    }
+
+    // Advance slides on interval; cycleCount guarantees periodic refresh even when slides.size == 1.
+    LaunchedEffect(slides, safeIndex, cycleCount, preferences.intervalSeconds) {
+        delay(preferences.intervalSeconds * 1000L)
+        advanceToNextSlide()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

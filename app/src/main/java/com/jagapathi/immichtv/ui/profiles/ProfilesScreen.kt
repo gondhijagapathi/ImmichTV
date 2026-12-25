@@ -65,6 +65,7 @@ import com.jagapathi.immichtv.ui.components.rememberAvatarFile
 import com.jagapathi.immichtv.ui.components.SetPinDialog
 import com.jagapathi.immichtv.ui.components.lockoutSeconds
 import com.jagapathi.immichtv.ui.components.toMessage
+import com.jagapathi.immichtv.ui.components.requestFocusWithRetry
 import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import kotlinx.coroutines.delay
 import java.io.File
@@ -109,6 +110,7 @@ fun ProfilesScreen(
         profiles.mapNotNull { it.serverHost()?.lowercase() }.toSet().size > 1
     }
 
+    val profileIds = remember(profiles) { profiles.map { it.id } }
     val initialFocusId = remember(profiles, activeProfile, isManaging) {
         if (!isManaging && activeProfile != null && profiles.any { it.id == activeProfile?.id }) {
             activeProfile?.id
@@ -117,10 +119,24 @@ fun ProfilesScreen(
         }
     }
     val primaryFocusRequester = remember { FocusRequester() }
+    var lastInitialFocusId by remember { mutableStateOf<String?>(null) }
+    var lastIsManaging by remember { mutableStateOf(isManaging) }
+    var lastProfileIds by remember { mutableStateOf(profileIds) }
+    var hadDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(initialFocusId, isManaging) {
-        if (initialFocusId != null) {
-            primaryFocusRequester.tryRequestFocus()
+    LaunchedEffect(initialFocusId, isManaging, profileIds, dialog) {
+        if (dialog != null) {
+            hadDialog = true
+            return@LaunchedEffect
+        }
+        val focusTargetChanged = initialFocusId != lastInitialFocusId || isManaging != lastIsManaging
+        val profileRemoved = profileIds.size < lastProfileIds.size || (hadDialog && profileIds != lastProfileIds)
+        lastInitialFocusId = initialFocusId
+        lastIsManaging = isManaging
+        lastProfileIds = profileIds
+        hadDialog = false
+        if (initialFocusId != null && (focusTargetChanged || profileRemoved)) {
+            primaryFocusRequester.requestFocusWithRetry()
         }
     }
 

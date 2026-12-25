@@ -61,8 +61,8 @@ fun PlaceScreen(
                     city = city,
                     state = state,
                     country = country,
-                    count = if (current.hasMore) current.assets.size else current.totalCount,
-                    hasMore = current.hasMore
+                    count = current.assets.size,
+                    hasMore = current.hasMore || current.reachedPageLimit
                 )
                 if (current.assets.isEmpty()) {
                     Box(

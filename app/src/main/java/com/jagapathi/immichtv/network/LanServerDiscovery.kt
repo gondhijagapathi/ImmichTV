@@ -73,17 +73,24 @@ class NsdServerDiscovery(
         val stateLock = Any()
         var isClosed = false
         var registeredCallbacksCount = 0
+        var registeredPriorityCallbacksCount = 0
         val activeDiscoveryListeners = mutableListOf<NsdManager.DiscoveryListener>()
         val activeInfoCallbacks = mutableSetOf<Any>()
 
         val seenUrls = Collections.synchronizedSet(mutableSetOf<String>())
         val probeCount = AtomicInteger(0)
+        val priorityProbeCount = AtomicInteger(0)
         val probeSemaphore = Semaphore(MAX_CONCURRENT_PROBES)
         val legacyResolveMutex = Mutex()
 
-        fun probeCandidate(displayName: String, url: String) {
+        fun probeCandidate(displayName: String, url: String, priority: Boolean = false) {
             if (!seenUrls.add(url)) return
-            if (probeCount.incrementAndGet() > MAX_CANDIDATE_PROBES) return
+            val allowed = if (priority) {
+                priorityProbeCount.incrementAndGet() <= MAX_PRIORITY_PROBES
+            } else {
+                probeCount.incrementAndGet() <= MAX_CANDIDATE_PROBES
+            }
+            if (!allowed) return
             launch(Dispatchers.IO) {
                 probeSemaphore.withPermit {
                     val discovered = probeImmichServer(displayName, url)
@@ -96,7 +103,7 @@ class NsdServerDiscovery(
 
         // Fast path for home servers reachable at immich.local without an advertised HTTP SRV record.
         // OkHttp's callTimeout bounds DNS + connect + read cleanly without blocking an IO thread past timeout.
-        probeCandidate("immich.local", "http://immich.local:2283")
+        probeCandidate("immich.local", "http://immich.local:2283", priority = true)
 
         if (nsdManager != null) {
             val executor = Dispatchers.IO.asExecutor()
@@ -106,6 +113,7 @@ class NsdServerDiscovery(
 
                     override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                         val name = serviceInfo.serviceName.orEmpty().ifBlank { "Immich" }
+                        val isPriority = serviceType == SERVICE_TYPE_IMMICH
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                             val callback = object : NsdManager.ServiceInfoCallback {
                                 override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
@@ -113,17 +121,19 @@ class NsdServerDiscovery(
                                 }
 
                                 override fun onServiceUpdated(resolved: NsdServiceInfo) {
+                                    // Android 14+ delivers incremental mDNS updates (e.g. empty or link-local
+                                    // IPv6 before the IPv4 A record arrives); stay registered until usable.
+                                    val address = pickBestAddress(resolved.hostAddresses) ?: return
+                                    val port = resolved.port
+                                    if (port <= 0) return
+                                    val host = address.hostAddress?.substringBefore('%') ?: return
                                     synchronized(stateLock) { activeInfoCallbacks.remove(this) }
                                     try {
                                         nsdManager.unregisterServiceInfoCallback(this)
                                     } catch (_: Exception) {
                                     }
-                                    val address = pickBestAddress(resolved.hostAddresses) ?: return
-                                    val port = resolved.port
-                                    if (port <= 0) return
-                                    val host = address.hostAddress?.substringBefore('%') ?: return
                                     val isHttps = serviceType == SERVICE_TYPE_HTTPS || port == 443
-                                    probeCandidate(name, buildCandidateUrl(host, port, isHttps))
+                                    probeCandidate(name, buildCandidateUrl(host, port, isHttps), priority = isPriority)
                                 }
 
                                 override fun onServiceLost() = Unit
@@ -132,7 +142,17 @@ class NsdServerDiscovery(
                                 }
                             }
                             val shouldRegister = synchronized(stateLock) {
-                                if (isClosed || registeredCallbacksCount >= MAX_SERVICE_CALLBACKS) {
+                                if (isClosed) {
+                                    false
+                                } else if (isPriority) {
+                                    if (registeredPriorityCallbacksCount >= MAX_PRIORITY_CALLBACKS) {
+                                        false
+                                    } else {
+                                        registeredPriorityCallbacksCount++
+                                        activeInfoCallbacks.add(callback)
+                                        true
+                                    }
+                                } else if (registeredCallbacksCount >= MAX_SERVICE_CALLBACKS) {
                                     false
                                 } else {
                                     registeredCallbacksCount++
@@ -148,13 +168,23 @@ class NsdServerDiscovery(
                                 Log.d(TAG, "Skipping NSD callback registration for $name", e)
                             }
                         } else {
-                            if (probeCount.get() >= MAX_CANDIDATE_PROBES) return
-                            val isPriority = serviceType == SERVICE_TYPE_IMMICH
+                            val capacityExceeded = if (isPriority) {
+                                priorityProbeCount.get() >= MAX_PRIORITY_PROBES
+                            } else {
+                                probeCount.get() >= MAX_CANDIDATE_PROBES
+                            }
+                            if (capacityExceeded) return
                             launch(Dispatchers.IO) {
                                 if (!isPriority && probeCount.get() >= MAX_CANDIDATE_PROBES) return@launch
+                                if (isPriority && priorityProbeCount.get() >= MAX_PRIORITY_PROBES) return@launch
                                 legacyResolveMutex.withLock {
                                     val closedNow = synchronized(stateLock) { isClosed }
-                                    if (closedNow || probeCount.get() >= MAX_CANDIDATE_PROBES) return@withLock
+                                    val fullNow = if (isPriority) {
+                                        priorityProbeCount.get() >= MAX_PRIORITY_PROBES
+                                    } else {
+                                        probeCount.get() >= MAX_CANDIDATE_PROBES
+                                    }
+                                    if (closedNow || fullNow) return@withLock
                                     resolveLegacy(nsdManager, serviceInfo)?.let { resolved ->
                                         @Suppress("DEPRECATION")
                                         val address = resolved.host?.let { pickBestAddress(listOf(it)) } ?: return@let
@@ -162,7 +192,7 @@ class NsdServerDiscovery(
                                         if (port <= 0) return@let
                                         val host = address.hostAddress?.substringBefore('%') ?: return@let
                                         val isHttps = serviceType == SERVICE_TYPE_HTTPS || port == 443
-                                        probeCandidate(name, buildCandidateUrl(host, port, isHttps))
+                                        probeCandidate(name, buildCandidateUrl(host, port, isHttps), priority = isPriority)
                                     }
                                 }
                             }
@@ -306,7 +336,9 @@ class NsdServerDiscovery(
         private const val PROBE_CALL_TIMEOUT_MS = 3_000L
         private const val MAX_CONCURRENT_PROBES = 4
         private const val MAX_CANDIDATE_PROBES = 24
+        private const val MAX_PRIORITY_PROBES = 8
         private const val MAX_SERVICE_CALLBACKS = 48
+        private const val MAX_PRIORITY_CALLBACKS = 16
         private const val MAX_PROBE_RESPONSE_BYTES = 4_096L
 
         /** Formats a discovered host and port into a normalized http(s) URL, bracketing IPv6 literals. */

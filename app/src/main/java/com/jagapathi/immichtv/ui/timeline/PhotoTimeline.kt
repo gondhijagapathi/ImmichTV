@@ -87,6 +87,7 @@ import com.jagapathi.immichtv.ui.components.TvBringIntoViewSpec
 import com.jagapathi.immichtv.ui.components.asString
 import com.jagapathi.immichtv.ui.components.clipDrawing
 import com.jagapathi.immichtv.ui.components.columnFocus
+import com.jagapathi.immichtv.ui.components.requestFocusWithRetry
 import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -132,6 +133,7 @@ fun PhotoTimeline(
     var isViewerOpen by remember { mutableStateOf(false) }
     var contentHasFocus by remember { mutableStateOf(false) }
     var lastStateKey by remember { mutableStateOf<Any?>(null) }
+    var pendingRefocusAfterLoad by remember { mutableStateOf(false) }
     var refocusContent by remember { mutableStateOf(false) }
     val stateKey: Any = when (val current = state) {
         is TimelineUiState.Ready -> current.loadId
@@ -139,7 +141,13 @@ fun PhotoTimeline(
         TimelineUiState.Loading -> "loading"
     }
     if (stateKey != lastStateKey) {
-        refocusContent = lastStateKey != null && contentHasFocus
+        if (state is TimelineUiState.Loading) {
+            pendingRefocusAfterLoad = pendingRefocusAfterLoad || contentHasFocus
+            refocusContent = false
+        } else {
+            refocusContent = lastStateKey != null && (contentHasFocus || pendingRefocusAfterLoad)
+            pendingRefocusAfterLoad = false
+        }
         lastStateKey = stateKey
     }
     val shouldRequestFocus = requestInitialFocus || refocusContent
@@ -697,10 +705,10 @@ private fun AssetTile(
     focusBorder: BorderStroke
 ) {
     if (pendingFocusRequester != null) {
+        val currentOnFocusRequested by rememberUpdatedState(onFocusRequested)
         LaunchedEffect(pendingFocusRequester, position) {
-            if (pendingFocusRequester.tryRequestFocus()) {
-                onFocusRequested()
-            }
+            pendingFocusRequester.requestFocusWithRetry()
+            currentOnFocusRequested()
         }
     }
 

@@ -70,6 +70,7 @@ internal fun VideoSurface(
     player: Player,
     showBuffering: Boolean = true,
     showError: Boolean = true,
+    onSurfaceReady: (() -> Unit)? = null,
     placeholder: @Composable () -> Unit
 ) {
     val playbackState = rememberPlaybackState(player)
@@ -77,7 +78,11 @@ internal fun VideoSurface(
     val presentation = rememberPresentationState(player)
 
     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-        VideoSurfaceView(player, Modifier.resizeWithContentScale(ContentScale.Fit, presentation.videoSizeDp))
+        VideoSurfaceView(
+            player = player,
+            modifier = Modifier.resizeWithContentScale(ContentScale.Fit, presentation.videoSizeDp),
+            onSurfaceReady = onSurfaceReady
+        )
         if (presentation.coverSurface) placeholder()
         when {
             error != null && showError -> VideoError(error)

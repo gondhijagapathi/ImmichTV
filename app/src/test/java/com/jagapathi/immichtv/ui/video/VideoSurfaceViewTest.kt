@@ -144,6 +144,30 @@ class VideoSurfaceViewTest {
     }
 
     @Test
+    fun videoSurfaceFrameNotifiesOnSurfaceReadyForAudioOnlyAndSurfaceSizeChanges() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val player = RecordingVideoPlayer()
+        val frame = VideoSurfaceFrame(context)
+        var readyCalls = 0
+        frame.onSurfaceReady = { readyCalls++ }
+
+        frame.player = player
+        assertEquals(0, readyCalls)
+
+        // Audio-only tracks need no video surface, so playback can start immediately.
+        player.updateTracks(audioOnlyTracks())
+        assertEquals(VideoSurfaceMode.None, frame.surfaceMode)
+        assertEquals(1, readyCalls)
+
+        // Video tracks attach SurfaceView and wait for non-zero surface size before signaling ready.
+        player.updateTracks(videoTracks(rotationDegrees = 0))
+        assertEquals(VideoSurfaceMode.SurfaceView, frame.surfaceMode)
+        assertEquals(1, readyCalls)
+        player.updateSurfaceSize(1920, 1080)
+        assertEquals(2, readyCalls)
+    }
+
+    @Test
     fun composeVideoSurfaceSizesRotatedPortraitTextureViewToPortraitBounds() {
         val player = RecordingVideoPlayer()
         var showPlayer by mutableStateOf(true)
@@ -232,6 +256,7 @@ class VideoSurfaceViewTest {
     ) : SimpleBasePlayer(Looper.getMainLooper()) {
         private var tracks: Tracks = Tracks.EMPTY
         private var size: VideoSize = VideoSize.UNKNOWN
+        private var surfaceSize: androidx.media3.common.util.Size = androidx.media3.common.util.Size.ZERO
 
         var attachedSurfaceView: SurfaceView? = null
             private set
@@ -252,6 +277,11 @@ class VideoSurfaceViewTest {
             invalidateState()
         }
 
+        fun updateSurfaceSize(width: Int, height: Int) {
+            surfaceSize = androidx.media3.common.util.Size(width, height)
+            invalidateState()
+        }
+
         override fun getState(): State {
             val commands = Player.Commands.Builder()
                 .add(Player.COMMAND_SET_VIDEO_SURFACE)
@@ -269,6 +299,7 @@ class VideoSurfaceViewTest {
                 .setPlaybackState(Player.STATE_READY)
                 .setPlaylist(listOf(item))
                 .setVideoSize(size)
+                .setSurfaceSize(surfaceSize)
                 .build()
         }
 

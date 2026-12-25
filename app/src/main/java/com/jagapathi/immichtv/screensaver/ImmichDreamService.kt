@@ -40,7 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -58,6 +58,12 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class ImmichDreamService : DreamService() {
 
+    private data class RefreshTarget(
+        val credentials: ImmichCredentials,
+        val preferences: ScreensaverPreferences,
+        val photoQuality: PhotoQuality
+    )
+
     @Inject
     lateinit var preferenceRepository: PreferenceRepository
 
@@ -72,9 +78,8 @@ class ImmichDreamService : DreamService() {
     private var refreshJob: Job? = null
     private var isolatedLoader: ImageLoader? = null
     private var isolatedClient: OkHttpClient? = null
-    private var boundCredentials: ImmichCredentials? = null
-    private var boundPreferences: ScreensaverPreferences? = null
-    private var boundPhotoQuality: PhotoQuality? = null
+    private var boundTarget: RefreshTarget? = null
+    private var inFlightTarget: RefreshTarget? = null
 
     private var uiState by mutableStateOf<ScreensaverUiState>(ScreensaverUiState.Loading)
     private var activeLoader by mutableStateOf<ImageLoader?>(null)
@@ -114,29 +119,37 @@ class ImmichDreamService : DreamService() {
         setContentView(composeView)
         launchRefresh(scope)
 
-        // Immediately drop displayed photos if access is revoked mid-dream, or refresh if
-        // credentials (e.g. rotated tokens/custom headers), preferences, or quality changed.
+        // Immediately drop displayed photos if access is revoked or credentials change mid-dream,
+        // and refresh if preferences or quality change without duplicating the initial cold-start load.
         scope.launch {
-            preferenceRepository.settings.drop(1).collect { updated ->
-                val settings = updated ?: return@collect
+            preferenceRepository.settings.filterNotNull().collect { settings ->
                 when (val access = feedLoader.evaluateAccess(settings)) {
                     ScreensaverAccess.Disabled -> {
                         refreshJob?.cancel()
+                        inFlightTarget = null
                         uiState = ScreensaverUiState.Message(R.string.screensaver_disabled_hint)
                         releaseIsolatedLoader()
                     }
                     ScreensaverAccess.PinLocked -> {
                         refreshJob?.cancel()
+                        inFlightTarget = null
                         uiState = ScreensaverUiState.Message(R.string.screensaver_pin_locked_hint)
                         releaseIsolatedLoader()
                     }
                     is ScreensaverAccess.Allowed -> {
-                        if (boundCredentials != access.profile.credentials ||
-                            boundPreferences != access.preferences ||
-                            boundPhotoQuality != access.photoQuality
-                        ) {
-                            launchRefresh(scope)
+                        val target = RefreshTarget(
+                            credentials = access.profile.credentials,
+                            preferences = access.preferences,
+                            photoQuality = access.photoQuality
+                        )
+                        if (target == boundTarget || target == inFlightTarget) return@collect
+                        // If the bound profile or credentials changed, drop the previous profile's
+                        // photos immediately so a transient error never leaves them visible.
+                        if (boundTarget != null && boundTarget?.credentials != target.credentials) {
+                            uiState = ScreensaverUiState.Loading
+                            releaseIsolatedLoader()
                         }
+                        launchRefresh(scope, targetOverride = target)
                     }
                 }
             }
@@ -156,6 +169,7 @@ class ImmichDreamService : DreamService() {
     override fun onDetachedFromWindow() {
         refreshJob?.cancel()
         refreshJob = null
+        inFlightTarget = null
         dreamScope?.cancel()
         dreamScope = null
         // Destroy the Compose tree first so no AsyncImage can touch the loader while it shuts down.
@@ -165,15 +179,22 @@ class ImmichDreamService : DreamService() {
         super.onDetachedFromWindow()
     }
 
-    private fun launchRefresh(scope: CoroutineScope) {
+    private fun launchRefresh(scope: CoroutineScope, targetOverride: RefreshTarget? = null) {
         refreshJob?.cancel()
-        refreshJob = scope.launch {
+        inFlightTarget = targetOverride
+        var launchedJob: Job? = null
+        launchedJob = scope.launch {
             try {
                 // Wait briefly for encrypted DataStore startup if the DreamService started in a fresh process.
                 withTimeoutOrNull(SETTINGS_WAIT_MILLIS) {
                     preferenceRepository.isLoaded.first { it }
                 }
                 val settings = preferenceRepository.settings.value ?: AppSettings()
+                val access = feedLoader.evaluateAccess(settings)
+                val expectedTarget = (access as? ScreensaverAccess.Allowed)?.let {
+                    RefreshTarget(it.profile.credentials, it.preferences, it.photoQuality)
+                }
+                inFlightTarget = expectedTarget
                 when (val result = feedLoader.loadFeed(settings)) {
                     ScreensaverFeedResult.Disabled -> {
                         uiState = ScreensaverUiState.Message(R.string.screensaver_disabled_hint)
@@ -188,19 +209,22 @@ class ImmichDreamService : DreamService() {
                         releaseIsolatedLoader()
                     }
                     ScreensaverFeedResult.Error -> {
-                        // Keep currently playing photos if a background refresh fails transiently.
+                        // Keep currently playing photos only if the same credentials are still active.
                         if (uiState !is ScreensaverUiState.Playing) {
                             uiState = ScreensaverUiState.Message(R.string.screensaver_error_hint)
                         }
                     }
                     is ScreensaverFeedResult.Ready -> {
-                        boundPreferences = result.preferences
-                        boundPhotoQuality = settings.viewer.photoQuality
-                        if (boundCredentials != result.credentials || isolatedLoader == null) {
+                        val nextTarget = RefreshTarget(
+                            credentials = result.credentials,
+                            preferences = result.preferences,
+                            photoQuality = settings.viewer.photoQuality
+                        )
+                        if (boundTarget?.credentials != result.credentials || isolatedLoader == null) {
                             val previousClient = isolatedClient
                             val previousLoader = isolatedLoader
                             val (nextClient, nextLoader) = buildIsolatedLoader(result.credentials)
-                            boundCredentials = result.credentials
+                            boundTarget = nextTarget
                             isolatedClient = nextClient
                             isolatedLoader = nextLoader
                             activeLoader = nextLoader
@@ -208,6 +232,7 @@ class ImmichDreamService : DreamService() {
                             uiState = ScreensaverUiState.Playing(result.slides, result.preferences)
                             shutdownLoader(previousClient, previousLoader)
                         } else {
+                            boundTarget = nextTarget
                             uiState = ScreensaverUiState.Playing(result.slides, result.preferences)
                         }
                     }
@@ -218,8 +243,13 @@ class ImmichDreamService : DreamService() {
                 if (uiState !is ScreensaverUiState.Playing) {
                     uiState = ScreensaverUiState.Message(R.string.screensaver_error_hint)
                 }
+            } finally {
+                if (refreshJob === launchedJob) {
+                    inFlightTarget = null
+                }
             }
         }
+        refreshJob = launchedJob
     }
 
     @OptIn(ExperimentalCoilApi::class)
@@ -263,9 +293,7 @@ class ImmichDreamService : DreamService() {
         isolatedClient = null
         isolatedLoader = null
         activeLoader = null
-        boundCredentials = null
-        boundPreferences = null
-        boundPhotoQuality = null
+        boundTarget = null
         shutdownLoader(client, loader)
     }
 

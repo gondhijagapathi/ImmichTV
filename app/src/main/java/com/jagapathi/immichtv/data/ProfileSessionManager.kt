@@ -149,7 +149,7 @@ class ProfileSessionManager(
         val previousActiveId = repository.activeProfile.value?.id
         val replaced = repository.saveProfile(
             profile = profile,
-            setActive = true,
+            setActive = false,
             preserveExistingPin = resetPinProfileId == null
         )
         clearThrottle(profile.id)
@@ -174,6 +174,11 @@ class ProfileSessionManager(
 
         val saved = repository.findProfile(profile.id) ?: profile
         syncAvatar(saved, forceDownload = replaced?.profilePictureUrl != saved.profilePictureUrl)
+        // Activate only after cache clearing and avatar/revocation I/O finish so back-stack
+        // ViewModels don't issue wasted requests for the new profile before replaceRoot pops them.
+        if (repository.activeProfile.value?.id != saved.id) {
+            repository.setActiveProfile(saved.id)
+        }
         return saved
     }
 
@@ -192,11 +197,10 @@ class ProfileSessionManager(
         if (repository.findProfile(profileId) == null) return false
         val previousId = repository.activeProfile.value?.id
         if (previousId == profileId) return true
-        val activated = repository.setActiveProfile(profileId)
-        if (activated && previousId != null) {
+        if (previousId != null) {
             clearCachesSafely()
         }
-        return activated
+        return repository.setActiveProfile(profileId)
     }
 
     /**

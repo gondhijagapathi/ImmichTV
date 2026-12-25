@@ -20,8 +20,12 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.Locale
-import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -183,9 +187,18 @@ internal class LocalPairingSession(
         coerceInputValues = true
     }
 
-    private val workers = Executors.newFixedThreadPool(MAX_WORKERS) { runnable ->
-        Thread(runnable, "ImmichTV-PairingWorker").apply { isDaemon = true }
-    }
+    private val activeClients = ConcurrentHashMap.newKeySet<Socket>()
+
+    private val workers = ThreadPoolExecutor(
+        MAX_WORKERS,
+        MAX_WORKERS,
+        0L,
+        TimeUnit.MILLISECONDS,
+        SynchronousQueue(),
+        ThreadFactory { runnable ->
+            Thread(runnable, "ImmichTV-PairingWorker").apply { isDaemon = true }
+        }
+    )
 
     override val info: PairingSessionInfo = PairingSessionInfo(
         qrUrl = "$expectedOrigin/pair/$token",
@@ -209,9 +222,19 @@ internal class LocalPairingSession(
                 if (!closed.get()) Log.w(TAG, "Pairing server accept error", e)
                 break
             }
+            activeClients.add(client)
+            if (closed.get()) {
+                activeClients.remove(client)
+                try {
+                    client.close()
+                } catch (_: Exception) {
+                }
+                break
+            }
             try {
                 workers.execute { handleClient(client) }
             } catch (_: RejectedExecutionException) {
+                activeClients.remove(client)
                 try {
                     client.close()
                 } catch (_: Exception) {
@@ -221,8 +244,9 @@ internal class LocalPairingSession(
     }
 
     private fun handleClient(socket: Socket) {
-        socket.use { s ->
-            try {
+        try {
+            socket.use { s ->
+                try {
                 val deadlineElapsedMillis = clock.elapsedRealtimeMillis() + REQUEST_DEADLINE_MS
                 applyReadDeadline(s, deadlineElapsedMillis)
                 val input = BufferedInputStream(s.getInputStream())
@@ -278,9 +302,12 @@ internal class LocalPairingSession(
                         writeJson(output, 404, "Not Found", """{"error":"Not found"}""")
                     }
                 }
-            } catch (_: Exception) {
-                // Ignore transient client disconnects or read timeouts.
+                } catch (_: Exception) {
+                    // Ignore transient client disconnects or read timeouts.
+                }
             }
+        } finally {
+            activeClients.remove(socket)
         }
     }
 
@@ -446,6 +473,14 @@ internal class LocalPairingSession(
             serverSocket.close()
         } catch (_: Exception) {
         }
+        val clientsSnapshot = activeClients.toList()
+        activeClients.clear()
+        for (client in clientsSnapshot) {
+            try {
+                client.close()
+            } catch (_: Exception) {
+            }
+        }
         workers.shutdownNow()
         acceptThread.interrupt()
     }
@@ -465,15 +500,20 @@ internal class LocalPairingSession(
         deadlineElapsedMillis: Long
     ): String? {
         val out = ByteArrayOutputStream()
+        var rawBytes = 0
         while (true) {
+            if (clock.elapsedRealtimeMillis() >= deadlineElapsedMillis) {
+                throw SocketTimeoutException("Request deadline exceeded")
+            }
             if (input.available() == 0) {
                 applyReadDeadline(socket, deadlineElapsedMillis)
             }
             val b = input.read()
             if (b == -1) return if (out.size() == 0) null else out.toString(Charsets.ISO_8859_1.name())
             if (b == '\n'.code) break
+            // Count raw bytes including '\r' so a continuous '\r' stream cannot bypass maxBytes.
+            if (++rawBytes > maxBytes) return null
             if (b != '\r'.code) {
-                if (out.size() >= maxBytes) return null
                 out.write(b)
             }
         }
@@ -513,6 +553,9 @@ internal class LocalPairingSession(
         val buffer = ByteArray(length)
         var offset = 0
         while (offset < length) {
+            if (clock.elapsedRealtimeMillis() >= deadlineElapsedMillis) {
+                throw SocketTimeoutException("Request deadline exceeded")
+            }
             if (input.available() == 0) {
                 applyReadDeadline(socket, deadlineElapsedMillis)
             }

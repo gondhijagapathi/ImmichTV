@@ -803,6 +803,24 @@ class ImmichApiServiceTest {
         assertTrue(api.pingServer(apiKeyCreds.serverUrl, apiKeyCreds.customHeaders))
         assertEquals("v2.4.0-rc1", api.getServerVersion(apiKeyCreds.serverUrl, apiKeyCreds.customHeaders).formatted())
         assertEquals("v2.4.0", api.getServerAbout().version)
+
+        // Immich v3+ returns prerelease as a JSON integer (or null).
+        val v3Client = jsonClient { request ->
+            val body = when (request.url.encodedPath) {
+                "/api/server/version" -> """{"major":3,"minor":1,"patch":0,"prerelease":2}"""
+                else -> error("Unexpected path: ${request.url.encodedPath}")
+            }
+            respond(body, HttpStatusCode.OK, jsonHeaders)
+        }
+        val v3Api = ImmichApiService(
+            v3Client,
+            object : ImmichApiConfig {
+                override val baseUrl = apiKeyCreds.serverUrl
+                override val accessToken = apiKeyCreds.accessToken
+                override val credentials = apiKeyCreds
+            }
+        )
+        assertEquals("v3.1.0-2", v3Api.getServerVersion(apiKeyCreds.serverUrl).formatted())
         assertEquals("Asha", api.getUserMe().name)
 
         // All 4 requests carried the custom proxy header.

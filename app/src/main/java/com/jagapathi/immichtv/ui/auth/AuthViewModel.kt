@@ -41,9 +41,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 sealed interface PairingUiState {
     data object Idle : PairingUiState
+    data object Starting : PairingUiState
     data class Active(val info: PairingSessionInfo) : PairingUiState
     data class Error(val message: UiText) : PairingUiState
 }
@@ -107,7 +109,8 @@ class AuthViewModel @AssistedInject constructor(
     val apiKey: StateFlow<String> = _apiKey.asStateFlow()
 
     // Only pre-populate saved custom headers when re-authenticating an already-unlocked profile;
-    // never expose stored header values during a locked "Forgot PIN?" flow.
+    // never expose stored header values during a locked "Forgot PIN?" flow, and scope preloaded
+    // headers strictly to the original server origin so changing servers cannot leak proxy secrets.
     private val initialCustomHeaders: List<CustomHeader> =
         if (route.isReauthenticating && route.resetPinProfileId == null && route.reauthProfileId != null) {
             sessionManager.profiles.value
@@ -118,6 +121,9 @@ class AuthViewModel @AssistedInject constructor(
         } else {
             emptyList()
         }
+    private val preloadedHeadersOrigin: String? =
+        if (initialCustomHeaders.isNotEmpty()) originKeyOf(route.prefillServerUrl) else null
+    private var customHeadersEditedByUser: Boolean = false
 
     private val _customHeaders = MutableStateFlow(initialCustomHeaders)
     val customHeaders: StateFlow<List<CustomHeader>> = _customHeaders.asStateFlow()
@@ -145,6 +151,7 @@ class AuthViewModel @AssistedInject constructor(
     val pairingState: StateFlow<PairingUiState> = _pairingState.asStateFlow()
 
     private var discoveryJob: Job? = null
+    private var activeDiscoveryRunId: Long = 0L
     private var pairingStartJob: Job? = null
     private var activePairingSession: PairingSession? = null
     private var activePairingSessionId: Long = 0L
@@ -164,6 +171,7 @@ class AuthViewModel @AssistedInject constructor(
 
     fun onServerUrlChange(url: String) {
         _serverUrl.value = url
+        syncPreloadedHeadersForUrl(url)
         _errorMessage.value = null
     }
 
@@ -186,17 +194,23 @@ class AuthViewModel @AssistedInject constructor(
         val current = _customHeaders.value
         val error = validateCustomHeader(name, value, current.map { it.name })
         if (error != null) return error
+        customHeadersEditedByUser = true
         _customHeaders.value = current + CustomHeader(name = name.trim(), value = value.trim())
         _errorMessage.value = null
         return null
     }
 
     fun removeCustomHeader(name: String) {
-        _customHeaders.value = _customHeaders.value.filterNot { it.name.equals(name, ignoreCase = true) }
+        val updated = _customHeaders.value.filterNot { it.name.equals(name, ignoreCase = true) }
+        if (updated.size != _customHeaders.value.size) {
+            customHeadersEditedByUser = true
+            _customHeaders.value = updated
+        }
         _errorMessage.value = null
     }
 
     fun startDiscovery() {
+        val runId = ++activeDiscoveryRunId
         discoveryJob?.cancel()
         _discoveredServers.value = emptyList()
         _discoveryCompleted.value = false
@@ -204,6 +218,7 @@ class AuthViewModel @AssistedInject constructor(
         discoveryJob = viewModelScope.launch {
             try {
                 serverDiscovery.discover().collect { found ->
+                    if (activeDiscoveryRunId != runId) return@collect
                     val existing = _discoveredServers.value
                     if (existing.none { it.url.equals(found.url, ignoreCase = true) }) {
                         _discoveredServers.value = existing + found
@@ -214,13 +229,16 @@ class AuthViewModel @AssistedInject constructor(
             } catch (e: Exception) {
                 Log.w(TAG, "LAN discovery failed", e)
             } finally {
-                _isDiscovering.value = false
-                _discoveryCompleted.value = true
+                if (activeDiscoveryRunId == runId) {
+                    _isDiscovering.value = false
+                    _discoveryCompleted.value = true
+                }
             }
         }
     }
 
     fun stopDiscovery() {
+        activeDiscoveryRunId++
         discoveryJob?.cancel()
         discoveryJob = null
         _isDiscovering.value = false
@@ -229,12 +247,14 @@ class AuthViewModel @AssistedInject constructor(
     fun selectDiscoveredServer(server: DiscoveredServer) {
         stopDiscovery()
         _serverUrl.value = server.url
+        syncPreloadedHeadersForUrl(server.url)
         _errorMessage.value = null
     }
 
     fun startPhonePairing() {
-        stopPhonePairing()
+        cancelActivePairingSession()
         val sessionId = ++activePairingSessionId
+        _pairingState.value = PairingUiState.Starting
         val prefillUrl = _serverUrl.value.trim()
         val defaultMethod = _authMethod.value
         pairingStartJob = viewModelScope.launch {
@@ -283,30 +303,28 @@ class AuthViewModel @AssistedInject constructor(
 
     fun stopPhonePairing() {
         activePairingSessionId++
-        pairingStartJob?.cancel()
-        pairingStartJob = null
-        activePairingSession?.close()
-        activePairingSession = null
+        cancelActivePairingSession()
         _pairingState.value = PairingUiState.Idle
     }
 
     fun onPairingExpired() {
         activePairingSessionId++
-        pairingStartJob?.cancel()
-        pairingStartJob = null
-        activePairingSession?.close()
-        activePairingSession = null
+        cancelActivePairingSession()
         _pairingState.value = PairingUiState.Error(UiText(R.string.pairing_expired))
     }
 
     private fun onPairingLockedOut(sessionId: Long) {
         if (activePairingSessionId != sessionId) return
         activePairingSessionId++
+        cancelActivePairingSession()
+        _pairingState.value = PairingUiState.Error(UiText(R.string.pairing_locked_out))
+    }
+
+    private fun cancelActivePairingSession() {
         pairingStartJob?.cancel()
         pairingStartJob = null
         activePairingSession?.close()
         activePairingSession = null
-        _pairingState.value = PairingUiState.Error(UiText(R.string.pairing_locked_out))
     }
 
     private fun applyPairingSubmission(sessionId: Long, submission: PairingSubmission) {
@@ -322,11 +340,36 @@ class AuthViewModel @AssistedInject constructor(
             _password.value = submission.password
             _apiKey.value = ""
         }
-        if (submission.customHeaders.isNotEmpty() || !isReauthenticating) {
+        val samePreloadedOrigin = preloadedHeadersOrigin != null &&
+            originKeyOf(submission.serverUrl) == preloadedHeadersOrigin
+        if (submission.customHeaders.isNotEmpty()) {
+            customHeadersEditedByUser = true
             _customHeaders.value = sanitizeCustomHeaders(submission.customHeaders)
+        } else if (isReauthenticating && samePreloadedOrigin) {
+            // Preserve preloaded (or user-edited) headers when pairing back to the same origin.
+            if (!customHeadersEditedByUser) {
+                _customHeaders.value = initialCustomHeaders
+            }
+        } else {
+            customHeadersEditedByUser = false
+            _customHeaders.value = emptyList()
         }
         _errorMessage.value = null
         login()
+    }
+
+    private fun syncPreloadedHeadersForUrl(url: String) {
+        if (customHeadersEditedByUser || preloadedHeadersOrigin == null) return
+        _customHeaders.value = if (originKeyOf(url) == preloadedHeadersOrigin) {
+            initialCustomHeaders
+        } else {
+            emptyList()
+        }
+    }
+
+    private fun originKeyOf(rawUrl: String?): String? {
+        val parsed = rawUrl?.trim()?.toHttpUrlOrNull() ?: return null
+        return "${parsed.scheme}://${parsed.host.lowercase()}:${parsed.port}"
     }
 
     fun login() {
@@ -334,7 +377,14 @@ class AuthViewModel @AssistedInject constructor(
             val serverUrl = normalizeServerUrl(_serverUrl.value)
                 ?: return@launch showError(UiText(R.string.auth_error_invalid_server_url))
             val method = _authMethod.value
-            val headers = sanitizeCustomHeaders(_customHeaders.value)
+            val headers = if (!customHeadersEditedByUser &&
+                preloadedHeadersOrigin != null &&
+                originKeyOf(serverUrl) != preloadedHeadersOrigin
+            ) {
+                emptyList()
+            } else {
+                sanitizeCustomHeaders(_customHeaders.value)
+            }
 
             val email: String
             val password: String

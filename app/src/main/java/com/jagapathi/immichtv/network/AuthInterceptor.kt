@@ -76,17 +76,49 @@ class AuthInterceptor(private val config: ImmichApiConfig) : Interceptor {
         val builder = request.newBuilder()
         var modified = false
 
-        val hasAuth = request.header(AUTHORIZATION_HEADER) != null || request.header(API_KEY_HEADER) != null
-        if (token != null && !hasAuth) {
+        if (token != null) {
             when (credentials.authMethod) {
-                AuthMethod.SessionToken -> builder.header(AUTHORIZATION_HEADER, cachedBearer(token))
-                AuthMethod.ApiKey -> {
+                AuthMethod.SessionToken -> {
+                    if (request.header(API_KEY_HEADER) != null) {
+                        builder.removeHeader(API_KEY_HEADER)
+                        modified = true
+                    }
                     if (isValidHeaderValue(token)) {
-                        builder.header(API_KEY_HEADER, token)
+                        val expected = cachedBearer(token)
+                        if (request.header(AUTHORIZATION_HEADER) != expected) {
+                            builder.header(AUTHORIZATION_HEADER, expected)
+                            modified = true
+                        }
+                    } else if (request.header(AUTHORIZATION_HEADER) != null) {
+                        builder.removeHeader(AUTHORIZATION_HEADER)
+                        modified = true
+                    }
+                }
+                AuthMethod.ApiKey -> {
+                    if (request.header(AUTHORIZATION_HEADER) != null) {
+                        builder.removeHeader(AUTHORIZATION_HEADER)
+                        modified = true
+                    }
+                    if (isValidHeaderValue(token)) {
+                        if (request.header(API_KEY_HEADER) != token) {
+                            builder.header(API_KEY_HEADER, token)
+                            modified = true
+                        }
+                    } else if (request.header(API_KEY_HEADER) != null) {
+                        builder.removeHeader(API_KEY_HEADER)
+                        modified = true
                     }
                 }
             }
-            modified = true
+        } else {
+            if (request.header(AUTHORIZATION_HEADER) != null) {
+                builder.removeHeader(AUTHORIZATION_HEADER)
+                modified = true
+            }
+            if (request.header(API_KEY_HEADER) != null) {
+                builder.removeHeader(API_KEY_HEADER)
+                modified = true
+            }
         }
 
         val currentLowerNames = if (customHeaders.isEmpty()) {

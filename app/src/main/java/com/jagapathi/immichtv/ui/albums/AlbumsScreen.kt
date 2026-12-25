@@ -78,6 +78,7 @@ import com.jagapathi.immichtv.ui.components.asString
 import com.jagapathi.immichtv.ui.components.itemCount
 import com.jagapathi.immichtv.ui.components.TvBringIntoViewSpec
 import com.jagapathi.immichtv.ui.components.columnFocus
+import com.jagapathi.immichtv.ui.components.requestFocusWithRetry
 import com.jagapathi.immichtv.ui.components.tryRequestFocus
 import kotlinx.coroutines.flow.first
 
@@ -103,14 +104,21 @@ fun AlbumsScreen(
     var handledRefreshTick by remember { mutableIntStateOf(refreshTick) }
     var contentHasFocus by remember { mutableStateOf(false) }
     var lastStateKey by remember { mutableStateOf<Any?>(null) }
-    var refocusError by remember { mutableStateOf(false) }
+    var pendingRefocusAfterLoad by remember { mutableStateOf(false) }
+    var refocusContent by remember { mutableStateOf(false) }
     val stateKey: Any = when (val current = state) {
         is AlbumsUiState.Ready -> "ready"
         is AlbumsUiState.Error -> "error:${current.isSessionExpired}"
         AlbumsUiState.Loading -> "loading"
     }
     if (stateKey != lastStateKey) {
-        refocusError = lastStateKey != null && contentHasFocus
+        if (state is AlbumsUiState.Loading) {
+            pendingRefocusAfterLoad = pendingRefocusAfterLoad || contentHasFocus
+            refocusContent = false
+        } else {
+            refocusContent = lastStateKey != null && (contentHasFocus || pendingRefocusAfterLoad)
+            pendingRefocusAfterLoad = false
+        }
         lastStateKey = stateKey
     }
 
@@ -138,7 +146,7 @@ fun AlbumsScreen(
                     message = current.message.asString(),
                     actionLabel = stringResource(if (reauth) R.string.auth_sign_in_again else R.string.retry),
                     onAction = if (reauth) onSignInAgain else viewModel::retry,
-                    requestFocus = refocusError
+                    requestFocus = refocusContent
                 )
             }
             is AlbumsUiState.Ready -> if (current.groups.isEmpty()) {
@@ -148,10 +156,18 @@ fun AlbumsScreen(
                     textAlign = TextAlign.Center
                 )
             } else {
+                val initialAlbumId = if (focusAlbumId == null && refocusContent) {
+                    current.groups.firstOrNull()?.albums?.firstOrNull()?.id
+                } else {
+                    null
+                }
                 AlbumsGrid(
                     groups = current.groups,
-                    focusAlbumId = focusAlbumId,
-                    onAlbumFocused = onAlbumFocused,
+                    focusAlbumId = focusAlbumId ?: initialAlbumId,
+                    onAlbumFocused = {
+                        if (focusAlbumId != null) onAlbumFocused()
+                        refocusContent = false
+                    },
                     onAlbumClick = onAlbumClick
                 )
             }
@@ -288,10 +304,10 @@ private fun AlbumCard(
     val isFocused by interactionSource.collectIsFocusedAsState()
 
     if (focusRequester != null) {
+        val currentOnFocusRequested by rememberUpdatedState(onFocusRequested)
         LaunchedEffect(focusRequester, album.id) {
-            if (focusRequester.tryRequestFocus()) {
-                onFocusRequested()
-            }
+            focusRequester.requestFocusWithRetry()
+            currentOnFocusRequested()
         }
     }
 

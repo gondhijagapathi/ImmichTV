@@ -553,14 +553,15 @@ internal fun AssetInfoDrawer(
                 }
             }
 
-            if (cameraName != null || !exif?.lensModel.isNullOrBlank() || exposure != null) {
+            val lens = exif?.lensModel?.trim()?.takeIf { it.isNotEmpty() }
+            if (cameraName != null || lens != null || exposure != null) {
                 item(key = "camera") {
                     DetailRow(
                         label = stringResource(R.string.viewer_detail_camera),
-                        primary = cameraName ?: exif?.lensModel?.trim().orEmpty(),
+                        primary = cameraName ?: lens ?: exposure.orEmpty(),
                         secondary = listOfNotNull(
-                            exif?.lensModel?.trim()?.takeIf { it.isNotEmpty() && cameraName != null },
-                            exposure
+                            lens?.takeIf { cameraName != null },
+                            exposure?.takeIf { cameraName != null || lens != null }
                         ).joinToString("\n").takeIf { it.isNotEmpty() }
                     )
                 }

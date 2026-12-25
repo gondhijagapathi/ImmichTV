@@ -423,4 +423,26 @@ class SearchViewModelTest {
         assertEquals(SearchResultsUiState.Idle, viewModel.searchState.value)
         assertNotNull(switchedPlaces.apiBaseUrl)
     }
+
+    @Test
+    fun `submitSearch assigns distinct incrementing searchId per search`() = runBlocking {
+        val viewModel = viewModel { request ->
+            when (request.url.encodedPath) {
+                "/api/search/cities" -> respondJson("[]")
+                "/api/search/smart" -> respondJson(
+                    """{"assets":{"items":[{"id":"a1","type":"IMAGE","localDateTime":"2024-05-01T10:00:00.000Z"}]}}"""
+                )
+                else -> error("Unexpected ${request.url}")
+            }
+        }
+        viewModel.placesState.await { it is PlacesUiState.Ready }
+
+        viewModel.submitSearch("beach")
+        val first = viewModel.searchState.await { it is SearchResultsUiState.Ready } as SearchResultsUiState.Ready
+        viewModel.submitSearch("beach")
+        val second = viewModel.searchState.await {
+            it is SearchResultsUiState.Ready && it.searchId != first.searchId
+        } as SearchResultsUiState.Ready
+        assertTrue(second.searchId > first.searchId)
+    }
 }
