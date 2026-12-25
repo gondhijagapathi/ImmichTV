@@ -15,6 +15,11 @@ android {
         }
     }
 
+    val enableUpdateCheck = providers.gradleProperty("immichtv.enableUpdateCheck")
+        .orElse(providers.environmentVariable("IMMICHTV_ENABLE_UPDATE_CHECK"))
+        .map { !it.equals("false", ignoreCase = true) }
+        .getOrElse(true)
+
     defaultConfig {
         applicationId = "com.jagapathi.immichtv"
         minSdk = 28
@@ -22,6 +27,14 @@ android {
         versionCode = 4
         versionName = "3.0"
 
+        buildConfigField("boolean", "ENABLE_UPDATE_CHECK", enableUpdateCheck.toString())
+    }
+
+    // Omit Google's encrypted dependency-tree signing block so APKs are reproducible and pass
+    // F-Droid / IzzyOnDroid verification scans.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     // The release key is kept out of the repository. It can be configured via Gradle properties

@@ -1,0 +1,4 @@
+- Email and password sign-in with AES-256-GCM Keystore-encrypted session tokens.
+- Multiple household profiles with optional 4-digit PIN lock and cached avatars.
+- Major scrolling, image loading, viewer preloading, and startup performance overhaul with bundled Baseline Profiles.
+- Reliability, security, light-theme, and redirect-guard hardening.

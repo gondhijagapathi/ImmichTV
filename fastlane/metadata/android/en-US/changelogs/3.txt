@@ -1,0 +1,3 @@
+- Immich v4 API compatibility alignment (nullable person names and schema updates).
+- Timeline focus, caching, startup ordering, Keystore key recovery, and concurrent load reliability fixes.
+- Focus restoration improvements across albums, people, video controls, and PIN dialogs.

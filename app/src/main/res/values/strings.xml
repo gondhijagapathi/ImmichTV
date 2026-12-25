@@ -280,6 +280,7 @@
     <string name="settings_cache_clear">Clear photo cache</string>
     <string name="settings_cache_cleared">Photo cache cleared.</string>
     <string name="settings_app_section">App &amp; updates</string>
+    <string name="settings_app_section_about">App</string>
     <string name="settings_app_version">ImmichTV %1$s (build %2$d)</string>
     <string name="settings_update_check">Check for updates</string>
     <string name="settings_update_checking">Checking GitHub releases…</string>

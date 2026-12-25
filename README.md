@@ -4,6 +4,8 @@ An Android TV app for browsing your [Immich](https://immich.app) photo library f
 Built for the remote: everything works with a D-pad, and the timeline stays smooth on modest TV
 hardware.
 
+[![CI](https://github.com/gondhijagapathi/ImmichTV/actions/workflows/ci.yml/badge.svg)](https://github.com/gondhijagapathi/ImmichTV/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/gondhijagapathi/ImmichTV)](https://github.com/gondhijagapathi/ImmichTV/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Android TV 9+](https://img.shields.io/badge/Android%20TV-9%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
@@ -86,8 +88,9 @@ CC0 photos from <a href="https://stocksnap.io">StockSnap</a>.</sub>
 ## Install
 
 Download the APK from the [latest release](https://github.com/gondhijagapathi/ImmichTV/releases/latest)
-and sideload it onto the TV, in either of these ways:
+and install it onto the TV in any of these ways:
 
+- **Obtainium:** Add `https://github.com/gondhijagapathi/ImmichTV` in [Obtainium](https://obtainium.imranr.dev) to track GitHub Releases and verify APK updates automatically.
 - **On the TV:** copy the APK over on a USB drive or with a file-transfer app, open it in a file
   manager, and allow that app to install apps when Android asks.
 - **From a computer:** with
@@ -106,6 +109,21 @@ Release APKs (v3.0+) are signed with a certificate whose SHA-256 fingerprint is
 `4E:1D:20:3F:34:1C:C2:8D:1D:64:59:0E:61:63:1E:71:C1:88:CD:A7:72:B7:54:81:CF:B8:0E:F9:5B:64:4F:49`.
 
 To build it yourself instead, see [Development](#development).
+
+### Setting ImmichTV as the TV screensaver
+
+First enable the screensaver for your profile under **Settings → Screensaver** in ImmichTV, then
+select **ImmichTV** in **Android TV Settings → Device Preferences → Screen saver**.
+
+Some Google TV and Amazon Fire TV devices hide third-party screensavers from the system menu. On
+those devices you can activate ImmichTV over ADB:
+
+```sh
+adb connect <tv-ip-address>
+# Amazon Fire TV only (disable Amazon Ambient Experience, then reboot before running the next command):
+# adb shell settings put secure amazon_ambient_enabled 0
+adb shell settings put secure screensaver_components com.jagapathi.immichtv/.screensaver.ImmichDreamService
+```
 
 ## Logging in
 
@@ -131,6 +149,27 @@ API keys can be revoked at any time under **Account Settings → API Keys**. Whe
 profiles are signed in (or a single profile has a PIN), the profile picker opens on launch. You can
 set, change, or remove a local 4-digit PIN from **Settings → Profile** or from **Manage profiles**
 on the picker (and reset a forgotten PIN by signing in again as the same Immich user).
+
+### Scoped API key permissions
+
+Because ImmichTV only reads from your server, you can create a least-privilege, read-only API key
+in Immich under **Account Settings → API Keys** with just these permissions:
+
+| Permission | Required | Used for |
+| --- | --- | --- |
+| `user.read` | Yes | Validating the key on sign-in and showing your account name/email |
+| `userProfileImage.read` | Yes | Profile picture in the top bar and profile picker |
+| `asset.read` | Yes | Timeline, Favorites, EXIF details drawer, Smart Search, and Places |
+| `asset.view` | Yes | Thumbnails, previews, full-screen photos, Live Photos, and video playback |
+| `album.read` | Yes | Albums tab and album pages (owned and shared) |
+| `person.read` | Yes | People tab, person pages, and face thumbnails |
+| `person.statistics` | Yes | Item counts on person pages |
+| `memory.read` | Yes | "On This Day" Memories strip on Home |
+| `stack.read` | Yes | Stack filmstrip browsing in the full-screen viewer |
+| `asset.download` | Optional | Only needed when **4K / Fullsize** display quality redirects to the original asset (otherwise ImmichTV automatically falls back to the preview) |
+| `server.about` | Optional | Diagnostics server-version fallback on older servers without `/api/server/version` |
+
+No write, upload, share, or delete permissions are ever requested or used.
 
 ## Remote controls
 
@@ -194,6 +233,11 @@ on the picker (and reset a forgotten PIN by signing in again as the same Immich 
 ./gradlew lintDebug            # run Android Lint
 ```
 
+For store or F-Droid builds where the manual GitHub Releases update-check UI should be hidden, pass
+`-Pimmichtv.enableUpdateCheck=false` (or set `IMMICHTV_ENABLE_UPDATE_CHECK=false`). Release APKs
+omit Google's encrypted `dependenciesInfo` signing block (`includeInApk = false`,
+`includeInBundle = false`) for clean reproducible builds and F-Droid / IzzyOnDroid verification.
+
 A debug build and a release are signed with different keys, so Android won't install one over the
 other. Uninstall the one that's there first.
 
@@ -223,8 +267,8 @@ Then log in with `http://10.0.2.2:2283` from the Android TV emulator (or
 `password`, or API key `demo-api-key`. See its [README](tools/mock-immich-server/README.md) for
 options such as `--require-header`, `--photos <folder>`, slow responses, and legacy Immich modes.
 
-To regenerate the README screenshots headlessly against the mock server (using Robolectric Native
-Graphics and the StockSnap demo photos, no emulator required):
+To regenerate the README and Fastlane screenshots headlessly against the mock server (using
+Robolectric Native Graphics and the StockSnap demo photos, no emulator required):
 
 ```sh
 ./tools/update-screenshots.sh
@@ -232,7 +276,8 @@ Graphics and the StockSnap demo photos, no emulator required):
 
 ### Making a release
 
-Release builds are signed with a key kept outside the repository.
+Release builds are signed with a key kept outside the repository. Store metadata and per-release
+changelogs for F-Droid, IzzyOnDroid, and Google Play live under `fastlane/metadata/android/en-US/`.
 
 #### Automated releases via GitHub Actions (recommended)
 
@@ -245,7 +290,8 @@ write-only):
 - `SIGNING_KEY_ALIAS` — key alias inside the keystore
 - `SIGNING_KEY_PASSWORD` — *(optional)* key password if different from `SIGNING_KEYSTORE_PASSWORD`
 
-1. Raise `versionCode` and `versionName` in `app/build.gradle.kts`, and merge to `main`.
+1. Raise `versionCode` and `versionName` in `app/build.gradle.kts`, update [`CHANGELOG.md`](CHANGELOG.md),
+   add `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`, and merge to `main`.
 2. Push a matching tag (`git tag v3.0 && git push origin v3.0`) or trigger **Actions → Release →
    Run workflow**. The workflow runs tests and lint, builds and signs `ImmichTV-<version>.apk`,
    verifies the signature with `apksigner`, computes the APK and certificate SHA-256 digests, and
@@ -291,10 +337,11 @@ app/src/main/java/com/jagapathi/immichtv/
 │   └── components/ Shared TV focus, QR rendering, PIN dialogs, custom headers dialog
 └── util/         ThumbHash decoding, monotonic clock, and date serializers
 baselineprofile/  Macrobenchmark Baseline & Startup Profile generator and startup benchmarks
+fastlane/         Store descriptions, changelogs, and screenshots for F-Droid, IzzyOnDroid, and Google Play
 tools/
 ├── mock-immich-server/   Fake Immich server for development and screenshots
 ├── app-art/              Generates the launcher icon and TV banner from Immich's logo
-└── update-screenshots.sh Regenerates docs/screenshots/ headlessly via Robolectric & mock server
+└── update-screenshots.sh Regenerates docs/ and fastlane/ screenshots headlessly via Robolectric & mock server
 ```
 
 ### Built with
@@ -313,15 +360,17 @@ tools/
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome.
+Bug reports, translations, ideas, and pull requests are welcome! See
+[CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines, our
+[Code of Conduct](CODE_OF_CONDUCT.md), and [CHANGELOG.md](CHANGELOG.md) for release history.
 
-- **Found a bug?** [Open an issue](https://github.com/gondhijagapathi/ImmichTV/issues) with your
-  TV model, Android version, Immich server version, and what you did and saw.
+- **Found a bug?** Use the [Bug Report](https://github.com/gondhijagapathi/ImmichTV/issues/new?template=bug_report.yml)
+  template with your TV model, Android version, Immich server version, and reproduction steps.
+- **Found a security issue?** Please report it privately as described in [SECURITY.md](SECURITY.md).
 - **Sending a pull request?** Keep it to one change, add or update unit and Robolectric UI tests
   where the logic can be tested off-device, and make sure `./gradlew testDebugUnitTest lintDebug`
   passes. Please try the change with a real remote or the emulator's D-pad: focus and scrolling
   behave very differently from touch.
-- For anything large, open an issue first so we can agree on the approach.
 
 ## Acknowledgements
 
@@ -330,6 +379,7 @@ Bug reports, ideas and pull requests are welcome.
 - [ThumbHash](https://github.com/evanw/thumbhash) by Evan Wallace. The placeholder decoder is
   ported from its MIT-licensed reference implementation.
 - [StockSnap](https://stocksnap.io) and its photographers, for the CC0 photos in the screenshots.
+- See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for open-source dependency notices.
 
 ## License
 

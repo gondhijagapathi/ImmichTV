@@ -1,0 +1,79 @@
+name: Bug report
+description: Report a crash, D-pad focus issue, playback problem, or unexpected behavior
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please check existing issues first, and never paste real API keys, passwords, or private proxy header secrets here.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe what you did, what you expected to happen, and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Press D-pad ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: ImmichTV version
+      description: Found under Settings -> Server & About (e.g. 3.0 (build 4))
+      placeholder: "3.0 (build 4)"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: TV / Streaming device & OS version
+      description: Hardware model and Android TV / Google TV / Fire OS version
+      placeholder: "Google TV Streamer (Android 14) / Nvidia Shield TV Pro (Android 11)"
+    validations:
+      required: true
+
+  - type: input
+    id: immich_version
+    attributes:
+      label: Immich server version
+      placeholder: "v2.x / v3.x / v4.x"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: auth_method
+    attributes:
+      label: Sign-in method
+      options:
+        - Email & Password
+        - API Key (scoped read-only)
+        - API Key (all permissions)
+        - Not signed in yet
+    validations:
+      required: true
+
+  - type: input
+    id: network
+    attributes:
+      label: Server connection setup (optional)
+      description: e.g. LAN HTTP, HTTPS reverse proxy (Nginx/Caddy/Traefik), Cloudflare Access custom headers, Tailscale, self-signed CA
+      placeholder: "LAN HTTP / Caddy HTTPS / Cloudflare Access"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots (optional)
+      description: Attach `adb logcat` snippets or photos/screenshots if helpful (redact tokens and private URLs).
+      render: text

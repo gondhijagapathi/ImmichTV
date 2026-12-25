@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest an improvement or new TV capability
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep in mind that ImmichTV is strictly read-only on your Immich server by default and designed around TV remote (D-pad) ergonomics.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What living-room or TV workflow are you trying to solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: How should this work with a TV remote? Include any settings or edge cases to consider.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+      description: Are there workarounds or behaviors in other Immich clients worth referencing?

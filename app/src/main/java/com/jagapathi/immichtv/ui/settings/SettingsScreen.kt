@@ -329,6 +329,7 @@ fun SettingsScreen(
                         cacheStatusRes = cacheStatusRes,
                         appVersionName = viewModel.appVersionName,
                         appVersionCode = viewModel.appVersionCode,
+                        isUpdateCheckEnabled = viewModel.isUpdateCheckEnabled,
                         updateState = updateState,
                         updateQrButtonFocus = updateQrButtonFocus,
                         onTestConnection = viewModel::runConnectionDiagnostics,
@@ -956,6 +957,7 @@ private fun AboutAndDiagnosticsSettings(
     @StringRes cacheStatusRes: Int?,
     appVersionName: String,
     appVersionCode: Int,
+    isUpdateCheckEnabled: Boolean,
     updateState: UpdateUiState,
     updateQrButtonFocus: FocusRequester,
     onTestConnection: () -> Unit,
@@ -966,7 +968,7 @@ private fun AboutAndDiagnosticsSettings(
     val listState = rememberLazyListState()
     val hasDiagResult = activeProfile != null && diagnosticsState is DiagnosticsUiState.Completed
     val hasStorageStatus = cacheStatusRes != null
-    val hasUpdateResult = updateState is UpdateUiState.Completed
+    val hasUpdateResult = isUpdateCheckEnabled && updateState is UpdateUiState.Completed
 
     val diagResultIndex = if (hasDiagResult) 3 else -1
     val storageSectionIndex = 1 + (if (activeProfile != null) 2 else 0) + (if (hasDiagResult) 1 else 0)
@@ -1154,7 +1156,9 @@ private fun AboutAndDiagnosticsSettings(
         item(key = "app_section") {
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = stringResource(R.string.settings_app_section),
+                text = stringResource(
+                    if (isUpdateCheckEnabled) R.string.settings_app_section else R.string.settings_app_section_about
+                ),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 4.dp)
@@ -1167,84 +1171,86 @@ private fun AboutAndDiagnosticsSettings(
             )
         }
 
-        item(key = "update_check") {
-            SettingsActionOption(
-                label = stringResource(
-                    if (updateState is UpdateUiState.Checking) {
-                        R.string.settings_update_checking
-                    } else {
-                        R.string.settings_update_check
-                    }
-                ),
-                iconRes = R.drawable.ic_system_update,
-                onClick = onCheckForUpdates
-            )
-        }
+        if (isUpdateCheckEnabled) {
+            item(key = "update_check") {
+                SettingsActionOption(
+                    label = stringResource(
+                        if (updateState is UpdateUiState.Checking) {
+                            R.string.settings_update_checking
+                        } else {
+                            R.string.settings_update_check
+                        }
+                    ),
+                    iconRes = R.drawable.ic_system_update,
+                    onClick = onCheckForUpdates
+                )
+            }
 
-        if (updateState is UpdateUiState.Completed) {
-            item(key = "update_result") {
-                when (val res = updateState.result) {
-                    is UpdateCheckResult.UpToDate -> {
-                        Text(
-                            text = stringResource(R.string.settings_update_up_to_date, res.currentVersion),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
-                    is UpdateCheckResult.UpdateAvailable -> {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .background(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .padding(14.dp)
-                        ) {
+            if (updateState is UpdateUiState.Completed) {
+                item(key = "update_result") {
+                    when (val res = updateState.result) {
+                        is UpdateCheckResult.UpToDate -> {
                             Text(
-                                text = stringResource(R.string.settings_update_available, res.latestTag),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                text = stringResource(R.string.settings_update_up_to_date, res.currentVersion),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 4.dp)
                             )
-                            res.releaseNotes?.let { notes ->
+                        }
+                        is UpdateCheckResult.UpdateAvailable -> {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .padding(14.dp)
+                            ) {
                                 Text(
-                                    text = notes,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = stringResource(R.string.settings_update_available, res.latestTag),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                res.releaseNotes?.let { notes ->
+                                    Text(
+                                        text = notes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                SettingsActionOption(
+                                    label = stringResource(R.string.settings_update_show_qr),
+                                    iconRes = R.drawable.ic_qr_code,
+                                    onClick = { onShowUpdateQr(res) },
+                                    modifier = Modifier.focusRequester(updateQrButtonFocus)
                                 )
                             }
-                            SettingsActionOption(
-                                label = stringResource(R.string.settings_update_show_qr),
-                                iconRes = R.drawable.ic_qr_code,
-                                onClick = { onShowUpdateQr(res) },
-                                modifier = Modifier.focusRequester(updateQrButtonFocus)
+                        }
+                        is UpdateCheckResult.Error -> {
+                            Text(
+                                text = stringResource(R.string.settings_update_error, res.message.asString()),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 4.dp)
                             )
                         }
                     }
-                    is UpdateCheckResult.Error -> {
-                        Text(
-                            text = stringResource(R.string.settings_update_error, res.message.asString()),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
                 }
             }
-        }
 
-        item(key = "update_privacy_hint") {
-            Text(
-                text = stringResource(R.string.settings_update_privacy_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+            item(key = "update_privacy_hint") {
+                Text(
+                    text = stringResource(R.string.settings_update_privacy_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
         }
     }
 }
