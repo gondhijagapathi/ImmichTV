@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-25
+
 ### Added
 - Fastlane store metadata (`fastlane/metadata/android/en-US/`) for F-Droid, IzzyOnDroid, and Google Play listings.
 - Build-time `immichtv.enableUpdateCheck` Gradle property (and `IMMICHTV_ENABLE_UPDATE_CHECK` environment variable) to disable manual GitHub update checks in store/FOSS builds.
@@ -15,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Disabled Android Gradle Plugin's encrypted `dependenciesInfo` signing block (`includeInApk = false`, `includeInBundle = false`) for reproducible F-Droid / IzzyOnDroid builds.
+
+### Fixed
+- **Home Memories on Immich v3.0.3+:** Send the user's local ISO-8601 date (`YYYY-MM-DD`) in `GET /api/memories?for=...` with an automatic HTTP 400 fallback to noon-UTC ISO-8601 datetime for Immich v3.0.0–v3.0.2.
+- **Networking, auth & pairing:** Isolated preloaded re-auth custom headers by origin, supported Immich v3+ numeric prerelease versions in `GET /api/server/version`, fixed Android 14+ NSD incremental LAN discovery and `_immich._tcp.` priority quotas, synchronized rotated auth headers across same-origin redirects, hardened QR phone pairing server thread pool/sockets/timeouts, and cleared media caches before activating switched profiles.
+- **Viewer, video & screensaver:** Deferred video and Live Photo playback until the surface is ready, reset Live Photo state on `ON_STOP` / audio-focus loss, fixed screensaver last-slide refresh and mid-dream profile switching, and improved EXIF camera fallback and slideshow HUD hiding.
+- **TV D-pad focus & grids:** Fixed focus restoration across media transitions in `AssetViewer`, retry/loading state transitions, dialog dismissals, search grid scroll resets, place count badges, `TvTextField` rapid keyboard sync, and stale-refresh retries of failed timeline months.
 
 ## [3.0] - 2026-12-24
 
@@ -61,7 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Owned and shared Albums and People tabs with dedicated photo grids.
 - Read-only API key login via local QR phone pairing or manual entry.
 
-[Unreleased]: https://github.com/gondhijagapathi/ImmichTV/compare/v3.0...HEAD
+[Unreleased]: https://github.com/gondhijagapathi/ImmichTV/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/gondhijagapathi/ImmichTV/compare/v3.0...v3.0.1
 [3.0]: https://github.com/gondhijagapathi/ImmichTV/compare/v2.1...v3.0
 [2.1]: https://github.com/gondhijagapathi/ImmichTV/compare/v2.0...v2.1
 [2.0]: https://github.com/gondhijagapathi/ImmichTV/compare/v1.0...v2.0
